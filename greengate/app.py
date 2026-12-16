@@ -15,7 +15,9 @@ from pydantic import BaseModel, Field
 from greengate import __version__
 from greengate.classify import classify_failure
 from greengate.evidence import build_evidence
+from greengate.models import EvidenceBundle
 from greengate.runner import Runner, RunSettings
+from greengate.sandbox import docker_available
 from greengate.store import RunStore
 from greengate.webhook import parse_workflow_run, verify_signature
 
@@ -150,14 +152,115 @@ def create_app(
                 {"ok": True, "ignored": True, "reason": "not_a_failed_workflow"},
                 status_code=202,
             )
+        if failure.branch and failure.branch.startswith(("greengate/", "bot/")):
+            return JSONResponse(
+                {"ok": True, "ignored": True, "reason": "bot_branch"},
+                status_code=202,
+            )
         record = store.create_run(failure, payload=payload)
+        if record.status == "received":
+            store.add_event(
+                record.id,
+                "received",
+                f"{failure.workflow_name} failed on {failure.branch or 'default'}",
+            )
         if settings.auto_process and record.status == "received":
             background_tasks.add_task(runner.process, record.id)
         return JSONResponse({"ok": True, "run": _run_dict(record)}, status_code=202)
 
+    @app.get("/api/status")
+    def status() -> dict[str, Any]:
+        runs = store.list_runs(limit=200)
+        by_status: dict[str, int] = {}
+        by_class: dict[str, int] = {}
+        for record in runs:
+            by_status[record.status] = by_status.get(record.status, 0) + 1
+            by_class[record.failure_class] = by_class.get(record.failure_class, 0) + 1
+        return {
+            "ok": True,
+            "version": __version__,
+            "runs": len(runs),
+            "by_status": by_status,
+            "by_class": by_class,
+            "settings": {
+                "agent_backend": settings.agent_backend,
+                "agent_model": settings.agent_model or "(default)",
+                "sandbox_policy": settings.sandbox_policy,
+                "sandbox_image": settings.sandbox_image,
+                "test_command": settings.test_command or None,
+                "auto_process": settings.auto_process,
+                "dry_run": settings.dry_run,
+            },
+            "docker_available": docker_available(),
+        }
+
     @app.get("/api/runs")
-    def list_runs(limit: int = 50) -> dict[str, Any]:
-        return {"runs": [_run_dict(record) for record in store.list_runs(limit=limit)]}
+    def list_runs(
+        limit: int = 50,
+        status: str | None = None,
+        failure_class: str | None = None,
+        q: str | None = None,
+    ) -> dict[str, Any]:
+        runs = store.list_runs(limit=200)
+        if status:
+            runs = [r for r in runs if r.status == status]
+        if failure_class:
+            runs = [r for r in runs if r.failure_class == failure_class]
+        if q:
+            needle = q.lower()
+            runs = [
+                r
+                for r in runs
+                if needle in r.repository.lower()
+                or needle in r.workflow_name.lower()
+                or needle in r.id.lower()
+            ]
+        return {"runs": [_run_dict(record) for record in runs[: max(1, min(limit, 200))]]}
+
+    @app.get("/api/runs/{run_id}/events")
+    def get_events(run_id: str) -> dict[str, Any]:
+        if store.get_run(run_id) is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"events": store.list_events(run_id)}
+
+    @app.post("/api/runs/{run_id}/verify-evidence")
+    def verify_evidence(run_id: str) -> dict[str, Any]:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        if not record.evidence:
+            raise HTTPException(status_code=409, detail="evidence_missing")
+        try:
+            bundle = EvidenceBundle(**record.evidence)
+        except TypeError as exc:
+            raise HTTPException(status_code=422, detail=f"evidence_invalid: {exc}") from exc
+        recomputed = bundle.digest()
+        patch_text = store.get_patch(run_id) or ""
+        patch_ok = True
+        if bundle.patch_sha256:
+            import hashlib
+
+            patch_ok = hashlib.sha256(patch_text.encode()).hexdigest() == bundle.patch_sha256
+        return {
+            "ok": patch_ok,
+            "evidence_digest": recomputed,
+            "stored_digest": record.evidence.get("evidence_digest"),
+            "patch_sha256_matches": patch_ok,
+        }
+
+    @app.post("/api/runs/{run_id}/retry")
+    def retry(run_id: str) -> dict[str, Any]:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        if record.status in {"pr_opened", "approval_required", "approved"}:
+            raise HTTPException(status_code=409, detail="run_already_published")
+        store.set_status(run_id, "received")
+        store.add_event(run_id, "retry_requested", "retry requested from API")
+        updated = runner.process(run_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"run": _run_dict(updated)}
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str) -> dict[str, Any]:

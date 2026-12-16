@@ -111,3 +111,41 @@ def test_patch_endpoint_404_when_missing(tmp_path: Path) -> None:
     run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
     response = client.get(f"/api/runs/{run['id']}/patch")
     assert response.status_code == 404
+
+
+def test_status_events_and_verify_evidence(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+
+    status = client.get("/api/status").json()
+    assert status["ok"] is True
+    assert status["runs"] == 1
+    assert "docker_available" in status
+
+    events = client.get(f"/api/runs/{run['id']}/events").json()["events"]
+    assert any(e["kind"] == "received" for e in events)
+
+    classified = client.post(
+        f"/api/runs/{run['id']}/classify",
+        json={"logs": "FAILED tests/test_api.py - AssertionError"},
+    )
+    assert classified.status_code == 200
+    verify = client.post(f"/api/runs/{run['id']}/verify-evidence").json()
+    assert verify["ok"] is True
+
+    filtered = client.get("/api/runs?status=classified&failure_class=test").json()["runs"]
+    assert len(filtered) == 1
+    filtered_none = client.get("/api/runs?status=pr_opened").json()["runs"]
+    assert filtered_none == []
+
+
+def test_bot_branch_webhook_is_ignored(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    payload = _payload()
+    payload["workflow_run"]["head_branch"] = "greengate/ci-1001"
+    body, headers = _signed(payload)
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.status_code == 202
+    assert response.json()["ignored"] is True
+    assert response.json()["reason"] == "bot_branch"

@@ -37,6 +37,7 @@ class RunSettings:
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
     rerun_flaky: bool = True
+    max_run_attempt: int = 2
 
 
 def _failure_class(value: str) -> FailureClass:
@@ -145,6 +146,9 @@ class Runner:
             return resolve_sandbox(self.settings.sandbox_policy)
         return resolve_sandbox(self.settings.sandbox_policy, docker_check=self._docker_check)
 
+    def _event(self, run_id: str, kind: str, message: str, **detail: Any) -> None:
+        self.store.add_event(run_id, kind, message, detail=detail or None)
+
     def process(self, run_id: str) -> RunRecord | None:
         record = self.store.get_run(run_id)
         if record is None:
@@ -187,9 +191,38 @@ class Runner:
             conclusion=record.conclusion,
             job_name=", ".join(str(job.get("name") or "") for job in failed_jobs),
         )
+        self._event(
+            record.id,
+            "classified",
+            f"{assessment.failure_class.value}: {assessment.summary}",
+            confidence=assessment.confidence,
+            reasons=assessment.reasons,
+        )
         base_evidence = self._evidence(record, assessment, logs=logs)
         if not assessment.auto_fixable:
             if assessment.rerun_first and self.settings.rerun_flaky:
+                if record.run_attempt >= self.settings.max_run_attempt:
+                    evidence = replace(
+                        base_evidence,
+                        metadata={
+                            **base_evidence.metadata,
+                            "rerun_skipped": "max_run_attempt reached",
+                        },
+                    )
+                    self._event(
+                        record.id,
+                        "rerun_skipped",
+                        "max run attempt reached; not rerunning again",
+                    )
+                    return (
+                        self.store.update_assessment(
+                            record.id,
+                            assessment,
+                            evidence=evidence.to_dict(),
+                            status="rerun_recommended",
+                        )
+                        or record
+                    )
                 try:
                     client.rerun_failed_jobs(record.workflow_run_id)
                 except Exception as exc:  # noqa: BLE001
@@ -213,6 +246,7 @@ class Runner:
                     base_evidence,
                     metadata={**base_evidence.metadata, "rerun_requested": True},
                 )
+                self._event(record.id, "rerun_requested", "rerun-failed-jobs requested")
                 return (
                     self.store.update_assessment(
                         record.id,
@@ -246,6 +280,11 @@ class Runner:
 
         sandbox = self._resolve_sandbox()
         if not sandbox.ok:
+            self._event(
+                record.id,
+                "sandbox_unavailable",
+                sandbox.reason or "sandbox unavailable",
+            )
             return (
                 self.store.update_assessment(
                     record.id,
@@ -286,7 +325,21 @@ class Runner:
                 sandbox_image=self.settings.sandbox_image,
                 sandbox_network=self.settings.sandbox_network,
             )
+            self._event(
+                record.id,
+                "agent_started",
+                f"{self.settings.agent_backend} started",
+                sandbox=sandbox.mode,
+            )
             outcome = self.agent_runner(agent_config, repo_dir=repo_dir, prompt=prompt)
+            self._event(
+                record.id,
+                "agent_finished",
+                "agent completed" if not outcome.error else f"agent error: {outcome.error}",
+                exit_code=outcome.exit_code,
+                changed_files=outcome.changed_files,
+                duration_ms=outcome.duration_ms,
+            )
             if outcome.error or not outcome.patch:
                 evidence = self._evidence(
                     record,
@@ -322,6 +375,12 @@ class Runner:
                 test_output=test_output,
                 sandbox_mode=sandbox.mode,
             )
+            self._event(
+                record.id,
+                "tests_finished",
+                f"tests {test_status}",
+                test_status=test_status,
+            )
             if test_status != "passed":
                 return (
                     self.store.update_assessment(
@@ -343,6 +402,13 @@ class Runner:
             )
             self.store.set_patch(record.id, outcome.patch)
 
+            self._event(
+                record.id,
+                "policy_evaluated",
+                f"policy {policy.verdict}",
+                reasons=policy.reasons,
+                matched_paths=policy.matched_paths,
+            )
             if policy.verdict == "deny":
                 return (
                     self.store.update_assessment(
@@ -355,6 +421,7 @@ class Runner:
                 )
 
             if policy.verdict == "review":
+                self._event(record.id, "approval_required", "high-risk path requires approval")
                 updated = self.store.update_assessment(
                     record.id,
                     assessment,
@@ -399,6 +466,7 @@ class Runner:
             actor=actor,
             status="approved",
         )
+        self._event(run_id, "approved", f"approved by {actor}", note=note)
         patch_text = self.store.get_patch(run_id)
         if not patch_text:
             return self.store.get_run(run_id)
@@ -444,6 +512,7 @@ class Runner:
             return None
         if record.approval_status != "pending":
             return record
+        self._event(run_id, "rejected", f"rejected by {actor}", note=note)
         return self.store.set_approval(
             run_id,
             approval_status="rejected",
@@ -511,6 +580,7 @@ class Runner:
                 details_url=pr_url or None,
             )
             final_evidence = replace(evidence, draft_pr_url=pr_url or None)
+            self._event(record.id, "pr_opened", f"Draft PR created: {pr_url}")
             return (
                 self.store.update_assessment(
                     record.id,

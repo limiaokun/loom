@@ -53,6 +53,7 @@ class WorkflowFailure:
     actor: str | None
     delivery_id: str | None = None
     received_at: str = ""
+    run_attempt: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

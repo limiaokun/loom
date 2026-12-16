@@ -57,4 +57,5 @@ def parse_workflow_run(
         actor=actor,
         delivery_id=delivery_id,
         received_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        run_attempt=int(run.get("run_attempt") or 1),
     )

@@ -15,13 +15,16 @@ from greengate import __version__
 
 
 def _serve(args: argparse.Namespace) -> int:
+    from dataclasses import replace
+
     import uvicorn
 
     from greengate.app import Settings, create_app
     from greengate.store import RunStore
 
     settings = Settings.from_env()
-    settings = Settings(
+    settings = replace(
+        settings,
         webhook_secret=args.webhook_secret or settings.webhook_secret,
         db_path=Path(args.db) if args.db else settings.db_path,
         host=args.host or settings.host,

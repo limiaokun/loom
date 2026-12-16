@@ -33,9 +33,19 @@ CREATE TABLE IF NOT EXISTS runs (
   approval_note TEXT,
   approved_by TEXT,
   approved_at TEXT,
+  run_attempt INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS run_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  message TEXT NOT NULL,
+  detail_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_run_events_run ON run_events(run_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_workflow
   ON runs(repository, workflow_run_id);
 """
@@ -67,6 +77,7 @@ class RunRecord:
     approved_by: str | None = None
     approved_at: str | None = None
     has_patch: bool = False
+    run_attempt: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -85,6 +96,7 @@ class RunStore:
                 ("approval_note", "TEXT"),
                 ("approved_by", "TEXT"),
                 ("approved_at", "TEXT"),
+                ("run_attempt", "INTEGER NOT NULL DEFAULT 1"),
             ):
                 if name not in cols:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {ddl}")
@@ -116,8 +128,8 @@ class RunStore:
             conn.execute(
                 "INSERT INTO runs (id, repository, workflow_name, workflow_run_id, run_url, "
                 "branch, sha, conclusion, status, failure_class, auto_fixable, rerun_first, "
-                "evidence_json, payload_json, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "evidence_json, payload_json, run_attempt, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     failure.repository,
@@ -133,6 +145,7 @@ class RunStore:
                     int(bool(assessment and assessment.rerun_first)),
                     json.dumps(evidence, ensure_ascii=False) if evidence else None,
                     json.dumps(payload, ensure_ascii=False) if payload else None,
+                    int(getattr(failure, "run_attempt", 1) or 1),
                     now,
                     now,
                 ),
@@ -212,6 +225,54 @@ class RunStore:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._from_row(row)
 
+    def add_event(
+        self,
+        run_id: str,
+        kind: str,
+        message: str,
+        *,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO run_events (run_id, kind, message, detail_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    kind,
+                    message,
+                    json.dumps(detail, ensure_ascii=False) if detail else None,
+                    now,
+                ),
+            )
+            conn.commit()
+
+    def list_events(self, run_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM run_events WHERE run_id=? ORDER BY id ASC", (run_id,)
+            ).fetchall()
+        events: list[dict[str, Any]] = []
+        for row in rows:
+            detail = None
+            if row["detail_json"]:
+                try:
+                    detail = json.loads(row["detail_json"])
+                except json.JSONDecodeError:
+                    detail = None
+            events.append(
+                {
+                    "id": int(row["id"]),
+                    "run_id": str(row["run_id"]),
+                    "kind": str(row["kind"]),
+                    "message": str(row["message"]),
+                    "detail": detail,
+                    "created_at": str(row["created_at"]),
+                }
+            )
+        return events
+
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
@@ -227,6 +288,19 @@ class RunStore:
         except json.JSONDecodeError:
             return None
         return data if isinstance(data, dict) else None
+
+    def set_status(self, run_id: str, status: str) -> RunRecord | None:
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE runs SET status=?, updated_at=? WHERE id=?",
+                (status, now, run_id),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        return self._from_row(row)
 
     def list_runs(self, limit: int = 50) -> list[RunRecord]:
         limit = max(1, min(int(limit), 200))
@@ -266,4 +340,5 @@ class RunStore:
             approved_by=row["approved_by"],
             approved_at=row["approved_at"],
             has_patch=bool(row["patch_text"]),
+            run_attempt=int(row["run_attempt"] or 1),
         )
