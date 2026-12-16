@@ -38,6 +38,7 @@ class RunSettings:
     sandbox_network: str = "none"
     rerun_flaky: bool = True
     max_run_attempt: int = 2
+    max_tokens: int = 0
 
 
 def _failure_class(value: str) -> FailureClass:
@@ -340,6 +341,31 @@ class Runner:
                 changed_files=outcome.changed_files,
                 duration_ms=outcome.duration_ms,
             )
+            tokens_used = int(outcome.metadata.get("tokens_used") or 0)
+            if self.settings.max_tokens > 0 and tokens_used > self.settings.max_tokens:
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    outcome=outcome,
+                    test_status="not_run",
+                    sandbox_mode=sandbox.mode,
+                    error=(f"token budget exceeded: {tokens_used} > {self.settings.max_tokens}"),
+                )
+                self._event(
+                    record.id,
+                    "budget_exceeded",
+                    f"{tokens_used} tokens > budget {self.settings.max_tokens}",
+                )
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="budget_exceeded",
+                    )
+                    or record
+                )
             if outcome.error or not outcome.patch:
                 evidence = self._evidence(
                     record,
@@ -632,6 +658,11 @@ class Runner:
         patch_bytes = (
             patch.encode() if patch is not None else (outcome.patch.encode() if outcome else b"")
         )
+        evidence_metadata: dict[str, Any] = {}
+        if outcome is not None:
+            evidence_metadata["tokens_used"] = int(outcome.metadata.get("tokens_used") or 0)
+        if error:
+            evidence_metadata["error"] = error
         evidence = build_evidence(
             _failure_from_record(record),
             effective,
@@ -646,7 +677,8 @@ class Runner:
             test_command=self.settings.test_command or None,
             test_status=test_status,
             test_output=test_output,
-            metadata={"error": error} if error else {},
+            duration_ms=outcome.duration_ms if outcome else 0,
+            metadata=evidence_metadata,
         )
         return replace(evidence, run_id=record.id)
 

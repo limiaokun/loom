@@ -13,10 +13,11 @@ from greengate.store import RunStore
 SECRET = "api-test-secret"
 
 
-def _client(tmp_path: Path) -> TestClient:
+def _client(tmp_path: Path, **overrides) -> TestClient:
     settings = Settings(
         webhook_secret=SECRET,
         db_path=tmp_path / "runs.sqlite3",
+        **overrides,
     )
     return TestClient(create_app(settings, RunStore(settings.db_path)))
 
@@ -149,3 +150,55 @@ def test_bot_branch_webhook_is_ignored(tmp_path: Path) -> None:
     assert response.status_code == 202
     assert response.json()["ignored"] is True
     assert response.json()["reason"] == "bot_branch"
+
+
+def _success_payload(run_id: int = 1001) -> dict:
+    return {
+        "action": "completed",
+        "repository": {"full_name": "acme/demo"},
+        "workflow_run": {
+            "id": run_id,
+            "name": "CI",
+            "conclusion": "success",
+            "head_branch": "main",
+            "head_sha": "abc123",
+            "event": "push",
+            "run_attempt": 2,
+        },
+    }
+
+
+def test_success_webhook_resolves_rerun(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    client.app.state.store.set_status(run["id"], "rerun_requested")
+
+    body, headers = _signed(_success_payload())
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.status_code == 202
+    assert response.json()["run"]["status"] == "resolved"
+    events = client.get(f"/api/runs/{run['id']}/events").json()["events"]
+    assert any(e["kind"] == "resolved" for e in events)
+
+
+def test_approval_token_required(tmp_path: Path) -> None:
+    client = _client(tmp_path, approval_token="s3cret")
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    client.app.state.store.set_approval(run["id"], approval_status="pending")
+
+    denied = client.post(f"/api/runs/{run['id']}/approve", json={"actor": "a"})
+    assert denied.status_code == 401
+    denied = client.post(
+        f"/api/runs/{run['id']}/approve",
+        json={"actor": "a"},
+        headers={"X-GreenGate-Approval-Token": "wrong"},
+    )
+    assert denied.status_code == 401
+    allowed = client.post(
+        f"/api/runs/{run['id']}/approve",
+        json={"actor": "a"},
+        headers={"X-GreenGate-Approval-Token": "s3cret"},
+    )
+    assert allowed.status_code == 200

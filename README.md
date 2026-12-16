@@ -27,6 +27,9 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
 - 测试命令门禁
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
+- Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
+- 重跑闭环：workflow 重跑成功后把运行标记为 `resolved`
+- 审批令牌：可用 `GREENGATE_APPROVAL_TOKEN` 保护 approve/reject API
 - Evidence Bundle（失败签名、patch sha256、测试摘要、策略结论、成本/耗时）
 - 推送 `greengate/ci-*` 分支、创建 **Draft PR** 与 Check Run
 - SQLite 运行记录、FastAPI API、极简 Runs 控制台、审批 API、`greengate doctor`
@@ -84,6 +87,10 @@ uv run ruff check .
 | GET | `/api/runs/{id}/patch` | 读取待审批 patch |
 | POST | `/api/runs/{id}/approve` | 批准高风险路径并发布 Draft PR |
 | POST | `/api/runs/{id}/reject` | 拒绝待审批运行 |
+| GET | `/api/runs/{id}/events` | 运行事件时间线 |
+| POST | `/api/runs/{id}/verify-evidence` | 校验证据包与 patch sha256 |
+| POST | `/api/runs/{id}/retry` | 重新处理运行 |
+| GET | `/api/status` | 配置、分布、Docker 状态 |
 
 ## 设计文档
 

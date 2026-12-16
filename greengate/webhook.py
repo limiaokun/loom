@@ -20,6 +20,28 @@ def verify_signature(secret: str, body: bytes, signature: str | None) -> bool:
     return hmac.compare_digest(expected, actual)
 
 
+def parse_workflow_run_result(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a completed workflow result, success or failure, without throwing."""
+    if payload.get("action") != "completed":
+        return None
+    run = payload.get("workflow_run")
+    if not isinstance(run, dict):
+        return None
+    repository = payload.get("repository")
+    repo_name = repository.get("full_name") if isinstance(repository, dict) else None
+    run_id = run.get("id")
+    if not repo_name or run_id is None:
+        return None
+    return {
+        "repository": str(repo_name),
+        "workflow_run_id": int(run_id),
+        "conclusion": str(run.get("conclusion") or "").lower(),
+        "run_attempt": int(run.get("run_attempt") or 1),
+        "branch": run.get("head_branch"),
+        "workflow_name": str(run.get("name") or "workflow"),
+    }
+
+
 def parse_workflow_run(
     payload: dict[str, Any],
     *,

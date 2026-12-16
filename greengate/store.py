@@ -124,7 +124,28 @@ class RunStore:
                 (failure.repository, failure.workflow_run_id),
             ).fetchone()
             if existing is not None:
-                return self._from_row(existing)
+                existing_record = self._from_row(existing)
+                if (
+                    existing_record.status == "rerun_requested"
+                    and failure.run_attempt > existing_record.run_attempt
+                ):
+                    conn.execute(
+                        "UPDATE runs SET conclusion=?, run_attempt=?, status='received', "
+                        "payload_json=?, updated_at=? WHERE id=?",
+                        (
+                            failure.conclusion,
+                            failure.run_attempt,
+                            json.dumps(payload, ensure_ascii=False) if payload else None,
+                            now,
+                            existing_record.id,
+                        ),
+                    )
+                    conn.commit()
+                    row = conn.execute(
+                        "SELECT * FROM runs WHERE id=?", (existing_record.id,)
+                    ).fetchone()
+                    return self._from_row(row)
+                return existing_record
             conn.execute(
                 "INSERT INTO runs (id, repository, workflow_name, workflow_run_id, run_url, "
                 "branch, sha, conclusion, status, failure_class, auto_fixable, rerun_first, "
@@ -272,6 +293,43 @@ class RunStore:
                 }
             )
         return events
+
+    def get_by_workflow(self, repository: str, workflow_run_id: int) -> RunRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM runs WHERE repository=? AND workflow_run_id=?",
+                (repository, workflow_run_id),
+            ).fetchone()
+        return None if row is None else self._from_row(row)
+
+    def update_from_webhook(
+        self,
+        run_id: str,
+        *,
+        conclusion: str,
+        run_attempt: int,
+        status: str,
+        payload: dict[str, Any] | None = None,
+    ) -> RunRecord | None:
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE runs SET conclusion=?, run_attempt=?, status=?, "
+                "payload_json=COALESCE(?, payload_json), updated_at=? WHERE id=?",
+                (
+                    conclusion,
+                    run_attempt,
+                    status,
+                    json.dumps(payload, ensure_ascii=False) if payload else None,
+                    now,
+                    run_id,
+                ),
+            )
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        return self._from_row(row)
 
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._connect() as conn:

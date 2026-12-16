@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -148,6 +149,24 @@ def _build_invocation(
     return [*executable, *args], prompt, env
 
 
+_TOKEN_PATTERNS = (
+    re.compile(r"tokens?\s+used\s*[:\n]?\s*([\d,]+)", re.IGNORECASE),
+    re.compile(r"total[_-]?tokens\"?\s*[:=]\s*\"?([\d,]+)", re.IGNORECASE),
+    re.compile(r"tokens?\s*[:=]\s*([\d,]+)", re.IGNORECASE),
+)
+
+
+def parse_tokens_used(output: str) -> int:
+    for pattern in _TOKEN_PATTERNS:
+        match = pattern.search(output or "")
+        if match:
+            try:
+                return int(match.group(1).replace(",", ""))
+            except ValueError:
+                continue
+    return 0
+
+
 def _collect_patch(repo_dir: Path, env: dict[str, str]) -> tuple[str, list[str]]:
     subprocess.run(["git", "add", "-A"], cwd=repo_dir, env=env, check=True, capture_output=True)
     names = subprocess.run(
@@ -259,5 +278,5 @@ def run_agent(
         changed_files=changed_files,
         duration_ms=duration_ms,
         error=error,
-        metadata={"stdin": bool(stdin_text)},
+        metadata={"stdin": bool(stdin_text), "tokens_used": parse_tokens_used(output)},
     )

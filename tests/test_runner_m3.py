@@ -200,3 +200,32 @@ def test_forbidden_path_is_denied(tmp_path: Path) -> None:
     assert updated.status == "policy_denied"
     assert updated.evidence["policy_verdict"] == "deny"
     assert fake.pr_calls == []
+
+
+def test_token_budget_blocks_publish(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+
+    def _agent(config, *, repo_dir, prompt):
+        outcome = _agent_creating("hello.txt")(config, repo_dir=repo_dir, prompt=prompt)
+        return AgentOutcome(
+            backend=outcome.backend,
+            model=outcome.model,
+            command_display=outcome.command_display,
+            exit_code=0,
+            timed_out=False,
+            output=outcome.output,
+            patch=outcome.patch,
+            changed_files=outcome.changed_files,
+            duration_ms=outcome.duration_ms,
+            metadata={"tokens_used": 9000},
+        )
+
+    runner = _runner(store, fake, _agent, max_tokens=1000)
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "budget_exceeded"
+    assert updated.evidence["metadata"]["tokens_used"] == 9000
+    assert fake.pr_calls == []

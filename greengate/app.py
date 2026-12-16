@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 from dataclasses import dataclass, replace
@@ -19,7 +20,11 @@ from greengate.models import EvidenceBundle
 from greengate.runner import Runner, RunSettings
 from greengate.sandbox import docker_available
 from greengate.store import RunStore
-from greengate.webhook import parse_workflow_run, verify_signature
+from greengate.webhook import (
+    parse_workflow_run,
+    parse_workflow_run_result,
+    verify_signature,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB_INDEX = ROOT / "web" / "index.html"
@@ -42,6 +47,8 @@ class Settings:
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
     rerun_flaky: bool = True
+    max_tokens: int = 0
+    approval_token: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -67,6 +74,8 @@ class Settings:
             sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
             rerun_flaky=os.getenv("GREENGATE_RERUN_FLAKY", "1").lower()
             not in {"0", "false", "no", "off"},
+            max_tokens=int(os.getenv("GREENGATE_MAX_TOKENS", "0") or "0"),
+            approval_token=os.getenv("GREENGATE_APPROVAL_TOKEN", ""),
         )
 
 
@@ -104,6 +113,7 @@ def create_app(
             sandbox_image=settings.sandbox_image,
             sandbox_network=settings.sandbox_network,
             rerun_flaky=settings.rerun_flaky,
+            max_tokens=settings.max_tokens,
         ),
     )
 
@@ -141,6 +151,31 @@ def create_app(
             raise HTTPException(status_code=400, detail="invalid_json") from None
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="invalid_payload")
+        result = parse_workflow_run_result(payload)
+        if result is not None and result["conclusion"] == "success":
+            existing = store.get_by_workflow(result["repository"], result["workflow_run_id"])
+            if existing is not None and existing.status in {
+                "received",
+                "classified",
+                "rerun_requested",
+                "rerun_failed",
+            }:
+                updated = store.update_from_webhook(
+                    existing.id,
+                    conclusion="success",
+                    run_attempt=result["run_attempt"],
+                    status="resolved",
+                    payload=payload,
+                )
+                store.add_event(existing.id, "resolved", "workflow succeeded after rerun")
+                return JSONResponse(
+                    {"ok": True, "run": _run_dict(updated) if updated else None},
+                    status_code=202,
+                )
+            return JSONResponse(
+                {"ok": True, "ignored": True, "reason": "success_not_tracked"},
+                status_code=202,
+            )
         try:
             failure = parse_workflow_run(
                 payload, delivery_id=request.headers.get("X-GitHub-Delivery")
@@ -190,6 +225,8 @@ def create_app(
                 "test_command": settings.test_command or None,
                 "auto_process": settings.auto_process,
                 "dry_run": settings.dry_run,
+                "max_tokens": settings.max_tokens,
+                "approval_token_required": bool(settings.approval_token),
             },
             "docker_available": docker_available(),
         }
@@ -289,8 +326,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="patch_not_found")
         return JSONResponse({"run_id": run_id, "patch": patch_text})
 
+    def _check_approval_token(request: Request) -> None:
+        if not settings.approval_token:
+            return
+        supplied = request.headers.get("X-GreenGate-Approval-Token", "")
+        if not hmac.compare_digest(supplied, settings.approval_token):
+            raise HTTPException(status_code=401, detail="invalid_approval_token")
+
     @app.post("/api/runs/{run_id}/approve")
-    def approve(run_id: str, payload: ApproveRequest) -> dict[str, Any]:
+    def approve(run_id: str, payload: ApproveRequest, request: Request) -> dict[str, Any]:
+        _check_approval_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
@@ -302,7 +347,8 @@ def create_app(
         return {"run": _run_dict(updated)}
 
     @app.post("/api/runs/{run_id}/reject")
-    def reject(run_id: str, payload: ApproveRequest) -> dict[str, Any]:
+    def reject(run_id: str, payload: ApproveRequest, request: Request) -> dict[str, Any]:
+        _check_approval_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")

@@ -1,0 +1,143 @@
+# GreenGate 部署与接入
+
+本文档覆盖从零接入一个 GitHub 仓库的完整步骤：GitHub App、webhook、Agent、沙箱和审批令牌。
+
+## 1. 创建 GitHub App
+
+在 GitHub → Settings → Developer settings → GitHub Apps → New GitHub App：
+
+- **Homepage URL**：你的 GreenGate 地址（本地开发可填 `http://127.0.0.1:8790`）
+- **Webhook URL**：`https://<你的域名>/webhook/github`
+- **Webhook secret**：生成一个随机值，填入 `GREENGATE_WEBHOOK_SECRET`
+- **Subscribe to events**：只勾选 `Workflow run`
+
+权限（Repository permissions）：
+
+| 权限 | 级别 | 用途 |
+| --- | --- | --- |
+| Actions | Read | 读取 job 与日志、重跑失败 job |
+| Contents | Read & write | 克隆仓库、推送 `greengate/ci-*` 分支 |
+| Pull requests | Read & write | 创建 Draft PR |
+| Checks | Read & write | 创建 Check Run |
+| Metadata | Read | 必需 |
+
+创建后：
+
+1. 生成私钥并保存为 `greengate-app.pem`。
+2. 安装 App 到目标仓库。
+3. 记录 App ID 与 Installation ID。
+
+### 环境变量
+
+```env
+GREENGATE_WEBHOOK_SECRET=<random>
+GREENGATE_GITHUB_APP_ID=123456
+GREENGATE_GITHUB_APP_PRIVATE_KEY_FILE=/path/to/greengate-app.pem
+GREENGATE_GITHUB_INSTALLATION_ID=12345678
+```
+
+也支持更简单的单仓库 token：
+
+```env
+GREENGATE_GITHUB_TOKEN=ghp_xxx
+```
+
+`GREENGATE_GITHUB_TOKEN` 需要 `repo`、`workflow`、`checks` 权限。
+
+## 2. 选择 Agent
+
+```env
+GREENGATE_AGENT_BACKEND=codex        # codex | claude-code | cursor-agent | deepseek-harness
+GREENGATE_AGENT_MODEL=auto           # Codex 自动读取 codex debug models
+GREENGATE_TEST_COMMAND=uv run pytest -q
+```
+
+Agent 必须能在运行 GreenGate 的用户下直接执行并已登录。GreenGate 会把提示词通过 stdin 传入，不会把 prompt 放在命令行参数里。
+
+凭证通过 allowlist 显式传入：
+
+```env
+GREENGATE_AGENT_ENV_ALLOWLIST=DEEPSEEK_API_KEY,CODEX_API_KEY
+GREENGATE_AGENT_BACKEND_CLEAR_PROXY=1
+```
+
+## 3. 沙箱
+
+默认 `GREENGATE_SANDBOX_POLICY=required`：Docker 不可用时直接返回 `sandbox_unavailable`，不会静默在宿主机执行。
+
+```env
+GREENGATE_SANDBOX_POLICY=required
+GREENGATE_SANDBOX_IMAGE=greengate-sandbox:latest
+GREENGATE_SANDBOX_NETWORK=none
+```
+
+构建镜像：
+
+```bash
+docker build -f deploy/sandbox.Dockerfile -t greengate-sandbox:latest .
+```
+
+镜像里需要包含你使用的 Agent CLI 和项目测试依赖。Agent 的凭证需要以镜像内配置或 `-e` allowlist 的方式提供；不要挂载宿主机 `$HOME`。
+
+本地开发/验收可以显式降级：
+
+```env
+GREENGATE_SANDBOX_POLICY=local
+```
+
+## 4. 启动
+
+```bash
+uv sync --dev
+uv run greengate doctor
+uv run greengate serve --host 127.0.0.1 --port 8790
+```
+
+本地接收 GitHub webhook：
+
+```bash
+# 任选一种
+smee --url https://smee.io/<channel> --target http://127.0.0.1:8790/webhook/github
+cloudflared tunnel --url http://127.0.0.1:8790
+```
+
+## 5. 审批令牌
+
+高风险路径（`Dockerfile`、lockfile、`auth/`、`security/` 等）不会自动发布，需要人工批准：
+
+```env
+GREENGATE_APPROVAL_TOKEN=<random>
+```
+
+启用后，`POST /api/runs/{id}/approve` 和 `POST /api/runs/{id}/reject` 必须带：
+
+```http
+X-GreenGate-Approval-Token: <random>
+```
+
+控制台会在审批时提示输入令牌。
+
+## 6. 成本控制
+
+```env
+GREENGATE_MAX_TOKENS=200000
+```
+
+Agent 输出中的 token 用量会被解析并写入 Evidence。超过预算时运行会停在 `budget_exceeded`，不会跑测试、不会推分支、不会开 PR。
+
+## 7. 验证
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run greengate doctor --json
+```
+
+`doctor` 会检查 webhook secret、GitHub 凭证、Agent 可执行文件、Docker、测试命令。
+
+## 8. 已知边界
+
+- GreenGate 不会自动 merge；所有 PR 都是 Draft。
+- 高风险路径需要人工审批。
+- 默认 fail-closed：没有沙箱就不执行修复。
+- 当前成本只统计 token；货币成本取决于你的模型/网关计价。

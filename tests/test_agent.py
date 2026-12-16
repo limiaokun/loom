@@ -57,3 +57,11 @@ def test_run_agent_collects_patch(tmp_path: Path) -> None:
     assert outcome.changed_files == ["hello.txt"]
     assert "hello from green gate" in outcome.patch
     assert outcome.exit_code == 0
+
+
+def test_parse_tokens_used_codex_output():
+    from greengate.agent import parse_tokens_used
+
+    assert parse_tokens_used("done\n\ntokens used\n6,880\n") == 6880
+    assert parse_tokens_used('{"total_tokens": 1234}') == 1234
+    assert parse_tokens_used("no usage here") == 0
