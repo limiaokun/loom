@@ -221,6 +221,21 @@
         box-shadow: 0 8px 24px rgb(0 0 0 / 18%); opacity: 0; transition: opacity 140ms; pointer-events: none;
       }
       .toast.show { opacity: 1; }
+      .usage-chart { display: flex; align-items: flex-end; gap: 4px; height: 132px; padding: 14px 16px 10px; }
+      .usage-bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+      .usage-bar .bar { width: 100%; max-width: 22px; background: var(--green); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .85; }
+      .usage-bar .bar.zero { background: var(--border); opacity: 1; }
+      .usage-bar .lbl { font-size: 8px; color: var(--faint); white-space: nowrap; }
+      .usage-table { padding: 4px 14px 10px; }
+      .usage-tr { display: grid; grid-template-columns: minmax(0, 1fr) 56px 46px 76px 76px; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 11.5px; align-items: center; }
+      .usage-tr:last-child { border-bottom: 0; }
+      .usage-tr.head { color: var(--faint); font-size: 10.5px; }
+      .usage-tr .num { text-align: right; font-variant-numeric: tabular-nums; }
+      .usage-tr .repo { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .breakdown { padding: 10px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+      .breakdown-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 36px; gap: 8px; align-items: center; font-size: 11.5px; }
+      .breakdown-track { height: 7px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+      .breakdown-fill { height: 100%; border-radius: 999px; background: var(--blue); }
       .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
       .setting { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
       .setting .k { color: var(--muted); font-size: 11px; }
@@ -247,6 +262,10 @@
         <button class="rail-btn" data-view="runs" onclick="go('runs')" title="Runs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 9h8M8 13h5"/><path d="m8 17 1.5 1.5L13 15"/></svg>
           <span>Runs</span>
+        </button>
+        <button class="rail-btn" data-view="usage" onclick="go('usage')" title="Usage">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-5M12 16V8M16 16v-8"/></svg>
+          <span>Usage</span>
         </button>
         <button class="rail-btn" data-view="approvals" onclick="go('approvals')" title="Approvals">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.1 7.5 9.5 4.4-1.4 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></svg>
@@ -280,6 +299,7 @@
         runs: [],
         total: 0,
         status: null,
+        usage: null,
         run: null,
         events: [],
         patch: '',
@@ -409,6 +429,10 @@
         state.status = await api('/api/status');
       }
 
+      async function loadUsage() {
+        state.usage = await api('/api/usage?days=30');
+      }
+
       async function loadRun(id) {
         const [detail, events, patch] = await Promise.all([
           api('/api/runs/' + encodeURIComponent(id)),
@@ -424,6 +448,7 @@
         try {
           await loadStatus();
           await loadRuns();
+          if (state.view === 'usage') await loadUsage();
           if (state.view === 'run' && state.run) await loadRun(state.run.id);
           render();
         } catch (err) {
@@ -435,6 +460,7 @@
         state.view = view;
         if (view === 'run' && id) state.run = { id };
         history.replaceState(null, '', '#' + view + (id ? '/' + encodeURIComponent(id) : ''));
+        if (view === 'usage') loadUsage().then(render).catch(() => render());
         render();
       }
 
@@ -454,6 +480,8 @@
           c.innerHTML = `<span>GreenGate</span><span class="sep">›</span><span class="leaf">Runs</span>`;
         } else if (state.view === 'approvals') {
           c.innerHTML = `<span>GreenGate</span><span class="sep">›</span><span class="leaf">Approvals</span>`;
+        } else if (state.view === 'usage') {
+          c.innerHTML = `<span>GreenGate</span><span class="sep">›</span><span class="leaf">Usage</span>`;
         } else if (state.view === 'status') {
           c.innerHTML = `<span>GreenGate</span><span class="sep">›</span><span class="leaf">Status</span>`;
         } else if (state.view === 'run' && state.run) {
@@ -474,6 +502,7 @@
 
         const content = document.getElementById('content');
         if (state.view === 'runs') content.innerHTML = renderRuns();
+        else if (state.view === 'usage') content.innerHTML = renderUsage();
         else if (state.view === 'approvals') content.innerHTML = renderApprovals();
         else if (state.view === 'status') content.innerHTML = renderStatus();
         else if (state.view === 'run') content.innerHTML = renderRun();
@@ -527,6 +556,77 @@
             <div class="panel">
               <div class="panel-head"><h2>最近运行</h2><span class="hint">${state.total} 条${state.total > runs.length ? '（显示 ' + runs.length + '）' : ''}</span></div>
               ${runs.length ? rows : `<div class="empty"><strong>还没有失败的 workflow</strong>配置 GitHub webhook 后，失败的 Actions 会出现在这里。</div>`}
+            </div>
+          </div>`;
+      }
+
+      function renderUsage() {
+        const u = state.usage;
+        if (!u) return `<div class="page"><div class="empty">加载中…</div></div>`;
+        const t = u.totals || {};
+        const rate = t.runs ? Math.round((t.pr_opened / t.runs) * 100) : 0;
+        const maxRuns = Math.max(1, ...u.daily.map((d) => d.runs));
+        const bars = u.daily.map((d) => {
+          const height = Math.max(2, Math.round((d.runs / maxRuns) * 100));
+          const label = d.date.slice(5);
+          return `<div class="usage-bar" title="${esc(d.date)}: ${d.runs} runs, ${d.tokens} tokens">
+            <div class="bar ${d.runs ? '' : 'zero'}" style="height:${d.runs ? height : 2}%"></div>
+            <span class="lbl">${esc(label)}</span>
+          </div>`;
+        }).join('');
+        const repoRows = u.by_repository.length ? u.by_repository.map((row) => `
+          <div class="usage-tr">
+            <span class="repo">${esc(row.repository)}</span>
+            <span class="num">${row.runs}</span>
+            <span class="num">${row.runs ? Math.round((row.pr_opened / row.runs) * 100) : 0}%</span>
+            <span class="num">${Number(row.tokens || 0).toLocaleString()}</span>
+            <span class="num">$${Number(row.cost_usd || 0).toFixed(4)}</span>
+          </div>`).join('') : `<div class="empty">最近 30 天没有运行</div>`;
+        const classMax = Math.max(1, ...u.by_failure_class.map((row) => row.runs));
+        const classRows = u.by_failure_class.length ? u.by_failure_class.map((row) => `
+          <div class="breakdown-row">
+            <span>${esc((CLASS_META[row.failure_class] || {}).label || row.failure_class)}</span>
+            <div class="breakdown-track"><div class="breakdown-fill" style="width:${Math.round((row.runs / classMax) * 100)}%"></div></div>
+            <span class="num" style="text-align:right">${row.runs}</span>
+          </div>`).join('') : `<div class="empty">暂无数据</div>`;
+        return `
+          <div class="page">
+            <h1>Usage</h1>
+            <div class="sub">最近 30 天的运行、Draft PR 转化、token 与成本。统计窗口为最新 200 条运行。</div>
+            <div class="kpis">
+              <div class="kpi"><div class="k">运行</div><div class="v">${t.runs || 0}</div><div class="h">最近 30 天</div></div>
+              <div class="kpi"><div class="k">Draft PR 转化</div><div class="v">${rate}%</div><div class="h">${t.pr_opened || 0} / ${t.runs || 0} 条运行</div></div>
+              <div class="kpi"><div class="k">Tokens</div><div class="v">${Number(t.tokens || 0).toLocaleString()}</div><div class="h">Agent 输出解析</div></div>
+              <div class="kpi"><div class="k">成本</div><div class="v">$${Number(t.cost_usd || 0).toFixed(2)}</div><div class="h">按单价估算</div></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>每日运行</h2><span class="hint">最近 ${u.days} 天</span></div>
+              <div class="usage-chart">${bars}</div>
+            </div>
+            <div class="cols">
+              <div>
+                <div class="panel" style="margin-top:0">
+                  <div class="panel-head"><h2>仓库用量</h2><span class="hint">${u.by_repository.length} 个仓库</span></div>
+                  <div class="usage-table">
+                    <div class="usage-tr head"><span>仓库</span><span class="num">运行</span><span class="num">PR 率</span><span class="num">Tokens</span><span class="num">成本</span></div>
+                    ${repoRows}
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div class="side-card">
+                  <div class="sc-head">失败类型</div>
+                  <div class="breakdown">${classRows}</div>
+                </div>
+                <div class="side-card">
+                  <div class="sc-head">说明</div>
+                  <div class="side-rows">
+                    <div class="side-row"><span class="k">统计范围</span><span class="v">最新 200 条运行</span></div>
+                    <div class="side-row"><span class="k">成本来源</span><span class="v">Evidence.cost_usd</span></div>
+                    <div class="side-row"><span class="k">Token 来源</span><span class="v">Agent 输出解析</span></div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>`;
       }
@@ -836,8 +936,9 @@
         if (hash.startsWith('run/')) {
           state.view = 'run';
           await openRun(decodeURIComponent(hash.slice(4)));
-        } else if (['runs', 'approvals', 'status'].includes(hash)) {
+        } else if (['runs', 'usage', 'approvals', 'status'].includes(hash)) {
           state.view = hash;
+          if (hash === 'usage') await loadUsage();
         }
         render();
         setInterval(async () => {
@@ -845,6 +946,7 @@
           try {
             await loadStatus();
             await loadRuns();
+            if (state.view === 'usage') await loadUsage();
             if (state.view === 'run' && state.run && state.run.id && state.run.repository) {
               await loadRun(state.run.id);
             }
@@ -856,7 +958,11 @@
       window.addEventListener('hashchange', () => {
         const hash = location.hash.replace(/^#/, '');
         if (hash.startsWith('run/')) openRun(decodeURIComponent(hash.slice(4)));
-        else if (['runs', 'approvals', 'status'].includes(hash)) { state.view = hash; render(); }
+        else if (['runs', 'usage', 'approvals', 'status'].includes(hash)) {
+          state.view = hash;
+          if (hash === 'usage') loadUsage().then(render).catch(() => render());
+          else render();
+        }
       });
 
       boot();

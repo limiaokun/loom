@@ -21,6 +21,7 @@ from greengate.models import EvidenceBundle
 from greengate.runner import Runner, RunSettings
 from greengate.sandbox import docker_available
 from greengate.store import RunStore
+from greengate.usage import build_usage
 from greengate.webhook import (
     parse_workflow_run,
     parse_workflow_run_result,
@@ -312,6 +313,10 @@ def create_app(
             },
             "docker_available": docker_available(),
         }
+
+    @app.get("/api/usage")
+    def usage(days: int = 30) -> dict[str, Any]:
+        return build_usage(store, days)
 
     @app.get("/api/runs")
     def list_runs(

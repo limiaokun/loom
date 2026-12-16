@@ -30,6 +30,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
 - 成本统计：`GREENGATE_COST_PER_1K_TOKENS` 估算美元成本，`GREENGATE_MAX_COST_USD` 控预算
+- Usage 页面：运行、Draft PR 转化率、token、成本、仓库与失败类型分布
 - Draft PR 幂等：已有同 head/base 的 open PR 直接复用，不重复创建
 - GitHub Enterprise：支持 `GREENGATE_GITHUB_API_URL` / `GREENGATE_GITHUB_WEB_URL`
 - 重跑闭环：workflow 重跑成功后把运行标记为 `resolved`
@@ -106,6 +107,7 @@ uv run greengate verify --evidence greengate-run_123.json --patch changes.patch 
 | POST | `/api/runs/{id}/verify-evidence` | 校验证据包与 patch sha256 |
 | POST | `/api/runs/{id}/retry` | 重新处理运行 |
 | GET | `/api/status` | 配置、分布、Docker 状态 |
+| GET | `/api/usage?days=30` | 运行、PR、token、成本聚合 |
 | GET | `/health` | 进程与数据库健康检查 |
 | GET | `/metrics` | Prometheus 文本指标 |
 
