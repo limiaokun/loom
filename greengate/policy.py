@@ -8,6 +8,7 @@ approve before merge.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from typing import Literal
 
 Verdict = Literal["allow", "review", "deny"]
@@ -49,7 +50,22 @@ class PolicyResult:
         return self.verdict != "deny"
 
 
-def evaluate_paths(paths: list[str]) -> PolicyResult:
+def _matches(path: str, pattern: str) -> bool:
+    normalized = pattern.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.lstrip("/").rstrip("/")
+    if not normalized:
+        return False
+    return fnmatchcase(path, normalized) or path.startswith(normalized + "/")
+
+
+def evaluate_paths(
+    paths: list[str],
+    *,
+    forbidden_paths: tuple[str, ...] = (),
+    review_paths: tuple[str, ...] = (),
+) -> PolicyResult:
     matched: list[str] = []
     reasons: list[str] = []
     verdict: Verdict = "allow"
@@ -58,22 +74,25 @@ def evaluate_paths(paths: list[str]) -> PolicyResult:
         while path.startswith("./"):
             path = path[2:]
         path = path.lstrip("/")
-        if (
+        forbidden = (
             path in _FORBIDDEN_NAMES
             or path.startswith(".env.")
             or any(path.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES)
-        ):
+            or any(_matches(path, pattern) for pattern in forbidden_paths)
+        )
+        if forbidden:
             matched.append(path)
             reasons.append(f"forbidden path: {path}")
             verdict = "deny"
             continue
         name = path.rsplit("/", 1)[-1]
-        review_path = (
+        review = (
             name in _REVIEW_BASENAMES
             or any(f"/{segment.strip('/')}/" in f"/{path}" for segment in _REVIEW_SEGMENTS)
             or any(path.startswith(prefix) for prefix in _REVIEW_PREFIXES)
+            or any(_matches(path, pattern) for pattern in review_paths)
         )
-        if review_path:
+        if review:
             matched.append(path)
             reasons.append(f"high-risk path: {path}")
             if verdict == "allow":

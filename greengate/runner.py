@@ -17,7 +17,13 @@ from greengate.evidence import build_evidence, redact
 from greengate.github import GitHubClient, client_for_repository
 from greengate.models import FailureAssessment, FailureClass, WorkflowFailure
 from greengate.policy import evaluate_paths
-from greengate.sandbox import SandboxDecision, build_docker_command, resolve_sandbox
+from greengate.repo_config import load_repo_config
+from greengate.sandbox import (
+    SandboxDecision,
+    build_docker_command,
+    resolve_sandbox,
+    stricter_policy,
+)
 from greengate.store import RunRecord, RunStore
 
 _FAILED_JOB_CONCLUSIONS = {"failure", "timed_out"}
@@ -149,10 +155,11 @@ class Runner:
         self.agent_runner = agent_runner
         self._docker_check = docker_check
 
-    def _resolve_sandbox(self) -> SandboxDecision:
+    def _resolve_sandbox(self, policy: str | None = None) -> SandboxDecision:
+        effective = policy or self.settings.sandbox_policy
         if self._docker_check is None:
-            return resolve_sandbox(self.settings.sandbox_policy)
-        return resolve_sandbox(self.settings.sandbox_policy, docker_check=self._docker_check)
+            return resolve_sandbox(effective)
+        return resolve_sandbox(effective, docker_check=self._docker_check)
 
     def _event(self, run_id: str, kind: str, message: str, **detail: Any) -> None:
         self.store.add_event(run_id, kind, message, detail=detail or None)
@@ -274,41 +281,6 @@ class Runner:
                 or record
             )
 
-        if not self.settings.test_command.strip():
-            return (
-                self.store.update_assessment(
-                    record.id,
-                    assessment,
-                    evidence=replace(
-                        base_evidence,
-                        metadata={"error": "GREENGATE_TEST_COMMAND is not configured"},
-                    ).to_dict(),
-                    status="needs_configuration",
-                )
-                or record
-            )
-
-        sandbox = self._resolve_sandbox()
-        if not sandbox.ok:
-            self._event(
-                record.id,
-                "sandbox_unavailable",
-                sandbox.reason or "sandbox unavailable",
-            )
-            return (
-                self.store.update_assessment(
-                    record.id,
-                    assessment,
-                    evidence=replace(
-                        base_evidence,
-                        sandbox_mode="",
-                        metadata={"error": sandbox.reason or "sandbox_unavailable"},
-                    ).to_dict(),
-                    status="sandbox_unavailable",
-                )
-                or record
-            )
-
         workdir = Path(tempfile.mkdtemp(prefix="greengate-run-"))
         try:
             repo_dir = workdir / "repo"
@@ -323,6 +295,93 @@ class Runner:
                 _git(clone_args, workdir, env=env_git)
             except RuntimeError as exc:
                 raise RuntimeError(f"git clone failed: {exc}") from exc
+
+            repo_config = load_repo_config(repo_dir)
+            if repo_config.error:
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    sandbox_mode="not_started",
+                    error=f"invalid .greengate.yml: {repo_config.error}",
+                )
+                self._event(record.id, "config_invalid", repo_config.error)
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="config_invalid",
+                    )
+                    or record
+                )
+            if repo_config.skip:
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    sandbox_mode="not_started",
+                    error=repo_config.skip_reason or "skipped by .greengate.yml",
+                )
+                self._event(record.id, "skipped_by_config", repo_config.skip_reason or "skip")
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="skipped_by_config",
+                    )
+                    or record
+                )
+            effective_test = repo_config.test_command or self.settings.test_command
+            if not effective_test.strip():
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=replace(
+                            base_evidence,
+                            metadata={"error": "GREENGATE_TEST_COMMAND is not configured"},
+                        ).to_dict(),
+                        status="needs_configuration",
+                    )
+                    or record
+                )
+            sandbox = self._resolve_sandbox(
+                stricter_policy(self.settings.sandbox_policy, repo_config.sandbox_policy)
+            )
+            if not sandbox.ok:
+                self._event(
+                    record.id,
+                    "sandbox_unavailable",
+                    sandbox.reason or "sandbox unavailable",
+                )
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=replace(
+                            base_evidence,
+                            sandbox_mode="",
+                            metadata={"error": sandbox.reason or "sandbox_unavailable"},
+                        ).to_dict(),
+                        status="sandbox_unavailable",
+                    )
+                    or record
+                )
+            effective_max_tokens = self.settings.max_tokens
+            if repo_config.max_tokens is not None:
+                if effective_max_tokens <= 0:
+                    effective_max_tokens = repo_config.max_tokens
+                else:
+                    effective_max_tokens = min(effective_max_tokens, repo_config.max_tokens)
+            if repo_config.found:
+                self._event(
+                    record.id,
+                    "repo_config",
+                    "loaded .greengate.yml",
+                    overrides=repo_config.metadata,
+                )
             prompt = self._prompt(record, logs, assessment)
             agent_config = AgentConfig(
                 backend=self.settings.agent_backend,
@@ -351,7 +410,7 @@ class Runner:
                 duration_ms=outcome.duration_ms,
             )
             tokens_used = int(outcome.metadata.get("tokens_used") or 0)
-            if self.settings.max_tokens > 0 and tokens_used > self.settings.max_tokens:
+            if effective_max_tokens > 0 and tokens_used > effective_max_tokens:
                 evidence = self._evidence(
                     record,
                     assessment,
@@ -359,12 +418,13 @@ class Runner:
                     outcome=outcome,
                     test_status="not_run",
                     sandbox_mode=sandbox.mode,
-                    error=(f"token budget exceeded: {tokens_used} > {self.settings.max_tokens}"),
+                    test_command=effective_test,
+                    error=(f"token budget exceeded: {tokens_used} > {effective_max_tokens}"),
                 )
                 self._event(
                     record.id,
                     "budget_exceeded",
-                    f"{tokens_used} tokens > budget {self.settings.max_tokens}",
+                    f"{tokens_used} tokens > budget {effective_max_tokens}",
                 )
                 return (
                     self.store.update_assessment(
@@ -383,6 +443,7 @@ class Runner:
                     outcome=outcome,
                     test_status="not_run",
                     sandbox_mode=sandbox.mode,
+                    test_command=effective_test,
                     error=outcome.error or "agent produced no patch",
                 )
                 return (
@@ -394,7 +455,7 @@ class Runner:
 
             test_env = dict(os.environ)
             test_status, test_output, _ = _run_test(
-                self.settings.test_command,
+                effective_test,
                 repo_dir,
                 test_env,
                 sandbox=sandbox,
@@ -409,6 +470,7 @@ class Runner:
                 test_status=test_status,
                 test_output=test_output,
                 sandbox_mode=sandbox.mode,
+                test_command=effective_test,
             )
             self._event(
                 record.id,
@@ -424,7 +486,11 @@ class Runner:
                     or record
                 )
 
-            policy = evaluate_paths(outcome.changed_files)
+            policy = evaluate_paths(
+                outcome.changed_files,
+                forbidden_paths=repo_config.forbidden_paths,
+                review_paths=repo_config.review_paths,
+            )
             evidence = replace(
                 evidence,
                 policy_verdict=policy.verdict,
@@ -655,6 +721,7 @@ class Runner:
         test_status: str = "not_run",
         test_output: str = "",
         sandbox_mode: str = "local",
+        test_command: str | None = None,
         error: str | None = None,
     ):
         effective = assessment or FailureAssessment(
@@ -684,7 +751,8 @@ class Runner:
             sandbox_mode=sandbox_mode,
             patch=patch_bytes,
             changed_files=outcome.changed_files if outcome else [],
-            test_command=self.settings.test_command or None,
+            test_command=(test_command if test_command is not None else self.settings.test_command)
+            or None,
             test_status=test_status,
             test_output=test_output,
             duration_ms=outcome.duration_ms if outcome else 0,

@@ -297,6 +297,8 @@
         needs_attention: { label: '需要关注', tone: 'red' },
         resolved: { label: '已解决', tone: 'green' },
         budget_exceeded: { label: '超出预算', tone: 'red' },
+        config_invalid: { label: '配置无效', tone: 'red' },
+        skipped_by_config: { label: '按配置跳过', tone: 'amber' },
         needs_configuration: { label: '待配置', tone: 'amber' },
         sandbox_unavailable: { label: '沙箱不可用', tone: 'red' },
         failed: { label: '失败', tone: 'red' },
@@ -358,8 +360,8 @@
       function dotClass(run) {
         if (['pr_opened', 'verified', 'approved', 'resolved'].includes(run.status)) return 'green';
         if (['approval_required', 'approved'].includes(run.status)) return 'violet';
-        if (['tests_failed', 'failed', 'policy_denied', 'rejected', 'sandbox_unavailable', 'publish_failed', 'rerun_failed', 'budget_exceeded'].includes(run.status)) return 'red';
-        if (['rerun_requested', 'rerun_recommended', 'needs_configuration', 'needs_attention'].includes(run.status)) return 'amber';
+        if (['tests_failed', 'failed', 'policy_denied', 'rejected', 'sandbox_unavailable', 'publish_failed', 'rerun_failed', 'budget_exceeded', 'config_invalid'].includes(run.status)) return 'red';
+        if (['rerun_requested', 'rerun_recommended', 'needs_configuration', 'needs_attention', 'skipped_by_config'].includes(run.status)) return 'amber';
         if (['received', 'classified'].includes(run.status)) return 'blue';
         return '';
       }

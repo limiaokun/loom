@@ -43,6 +43,7 @@ class Settings:
     agent_env_allowlist: tuple[str, ...] = ()
     test_command: str = ""
     dry_run: bool = False
+    agent_clear_proxy: bool = True
     sandbox_policy: str = "required"
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
@@ -69,6 +70,8 @@ class Settings:
             ),
             test_command=os.getenv("GREENGATE_TEST_COMMAND", ""),
             dry_run=os.getenv("GREENGATE_DRY_RUN", "").lower() in {"1", "true", "yes", "on"},
+            agent_clear_proxy=os.getenv("GREENGATE_AGENT_CLEAR_PROXY", "1").lower()
+            not in {"0", "false", "no", "off"},
             sandbox_policy=os.getenv("GREENGATE_SANDBOX_POLICY", "required"),
             sandbox_image=os.getenv("GREENGATE_SANDBOX_IMAGE", "greengate-sandbox:latest"),
             sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
@@ -109,6 +112,7 @@ def create_app(
             env_allowlist=settings.agent_env_allowlist,
             test_command=settings.test_command,
             dry_run=settings.dry_run,
+            clear_proxy=settings.agent_clear_proxy,
             sandbox_policy=settings.sandbox_policy,
             sandbox_image=settings.sandbox_image,
             sandbox_network=settings.sandbox_network,

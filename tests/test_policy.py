@@ -26,3 +26,12 @@ def test_normal_paths_allow():
     result = evaluate_paths(["src/app.py", "tests/test_app.py", "README.md"])
     assert result.verdict == "allow"
     assert result.reasons == []
+
+
+def test_custom_repo_paths():
+    denied = evaluate_paths([".greengate/secret.txt"], forbidden_paths=[".greengate/**"])
+    assert denied.verdict == "deny"
+    review = evaluate_paths(["deploy/prod.yaml"], review_paths=["deploy/**"])
+    assert review.verdict == "review"
+    allowed = evaluate_paths(["src/app.py"], forbidden_paths=[".greengate/**"])
+    assert allowed.verdict == "allow"

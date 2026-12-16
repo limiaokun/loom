@@ -14,6 +14,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SandboxPolicy = str  # "required" | "preferred" | "local"
+_STRICTNESS = {"local": 0, "preferred": 1, "required": 2}
+
+
+def stricter_policy(global_policy: str, repo_policy: str | None) -> str:
+    """Repository config may tighten the sandbox, never weaken it."""
+    base = (global_policy or "required").strip().lower()
+    if not repo_policy:
+        return base
+    candidate = repo_policy.strip().lower()
+    if candidate not in _STRICTNESS:
+        return base
+    return candidate if _STRICTNESS[candidate] >= _STRICTNESS.get(base, 2) else base
 
 
 @dataclass(frozen=True)

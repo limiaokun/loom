@@ -58,10 +58,36 @@ Agent 必须能在运行 GreenGate 的用户下直接执行并已登录。GreenG
 
 ```env
 GREENGATE_AGENT_ENV_ALLOWLIST=DEEPSEEK_API_KEY,CODEX_API_KEY
-GREENGATE_AGENT_BACKEND_CLEAR_PROXY=1
+GREENGATE_AGENT_CLEAR_PROXY=1
 ```
 
-## 3. 沙箱
+## 3. 仓库级配置 `.greengate.yml`
+
+每个仓库可以在根目录放 `.greengate.yml`，覆盖全局配置：
+
+```yaml
+test_command: "uv run pytest -q"
+sandbox: required
+max_tokens: 200000
+paths:
+  forbidden:
+    - "infra/prod/**"
+  review:
+    - "deploy/**"
+    - "migrations/**"
+```
+
+- `test_command`：该仓库的测试门禁
+- `sandbox`：`required` / `preferred` / `local`
+- `max_tokens`：单次运行 token 预算
+- `paths.forbidden`：永不自动发布
+- `paths.review`：进入人工审批
+- `skip: true` + `skip_reason`：直接跳过该仓库
+
+配置会从 base 分支读取；YAML 解析失败会返回 `config_invalid`，不会执行 Agent。完整示例见
+`docs/greengate.example.yml`。
+
+## 4. 沙箱
 
 默认 `GREENGATE_SANDBOX_POLICY=required`：Docker 不可用时直接返回 `sandbox_unavailable`，不会静默在宿主机执行。
 
@@ -85,7 +111,7 @@ docker build -f deploy/sandbox.Dockerfile -t greengate-sandbox:latest .
 GREENGATE_SANDBOX_POLICY=local
 ```
 
-## 4. 启动
+## 5. 启动
 
 ```bash
 uv sync --dev
@@ -101,7 +127,7 @@ smee --url https://smee.io/<channel> --target http://127.0.0.1:8790/webhook/gith
 cloudflared tunnel --url http://127.0.0.1:8790
 ```
 
-## 5. 审批令牌
+## 6. 审批令牌
 
 高风险路径（`Dockerfile`、lockfile、`auth/`、`security/` 等）不会自动发布，需要人工批准：
 
@@ -117,7 +143,7 @@ X-GreenGate-Approval-Token: <random>
 
 控制台会在审批时提示输入令牌。
 
-## 6. 成本控制
+## 7. 成本控制
 
 ```env
 GREENGATE_MAX_TOKENS=200000
@@ -125,7 +151,7 @@ GREENGATE_MAX_TOKENS=200000
 
 Agent 输出中的 token 用量会被解析并写入 Evidence。超过预算时运行会停在 `budget_exceeded`，不会跑测试、不会推分支、不会开 PR。
 
-## 7. 验证
+## 8. 验证
 
 ```bash
 uv run pytest
@@ -135,7 +161,7 @@ uv run greengate doctor --json
 
 `doctor` 会检查 webhook secret、GitHub 凭证、Agent 可执行文件、Docker、测试命令。
 
-## 8. 已知边界
+## 9. 已知边界
 
 - GreenGate 不会自动 merge；所有 PR 都是 Draft。
 - 高风险路径需要人工审批。

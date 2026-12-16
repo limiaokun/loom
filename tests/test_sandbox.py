@@ -55,3 +55,13 @@ def test_docker_command_is_hardened():
     assert "-v" in cmd and "/repo:/workspace" in cmd
     assert "-e" in cmd and "DEEPSEEK_API_KEY=secret" in cmd
     assert cmd[-3:] == ["greengate-sandbox:latest", "codex", "exec"]
+
+
+def test_repo_config_cannot_weaken_sandbox():
+    from greengate.sandbox import stricter_policy
+
+    assert stricter_policy("required", "local") == "required"
+    assert stricter_policy("required", "preferred") == "required"
+    assert stricter_policy("preferred", "required") == "required"
+    assert stricter_policy("local", "required") == "required"
+    assert stricter_policy("local", None) == "local"

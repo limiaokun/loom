@@ -47,13 +47,17 @@ def _git(args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-def _remote(tmp_path: Path) -> Path:
+def _remote_with_files(tmp_path: Path, files: dict[str, str]) -> Path:
     seed = tmp_path / "seed"
     seed.mkdir()
     _git(["init"], seed)
     _git(["config", "user.name", "t"], seed)
     _git(["config", "user.email", "t@example.com"], seed)
     (seed / "README.md").write_text("demo\n", encoding="utf-8")
+    for name, content in files.items():
+        target = seed / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
     _git(["add", "-A"], seed)
     _git(["commit", "-m", "init"], seed)
     bare = tmp_path / "remote.git"
@@ -61,6 +65,10 @@ def _remote(tmp_path: Path) -> Path:
     _git(["remote", "add", "origin", str(bare)], seed)
     _git(["push", "origin", "HEAD:main"], seed)
     return bare
+
+
+def _remote(tmp_path: Path) -> Path:
+    return _remote_with_files(tmp_path, {})
 
 
 def _record(store: RunStore, workflow_run_id: int = 7):
@@ -126,9 +134,10 @@ def _runner(store, fake, agent, **overrides):
 
 
 def test_sandbox_required_fails_closed(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
     store = RunStore(tmp_path / "runs.sqlite3")
     record = _record(store)
-    fake = FakeGitHub(clone_url_path=tmp_path)
+    fake = FakeGitHub(clone_url_path=remote)
     runner = _runner(
         store,
         fake,
@@ -249,3 +258,65 @@ def test_terminal_run_is_not_processed_twice(tmp_path: Path) -> None:
     assert second is not None and second.status == "pr_opened"
     assert len(calls) == 1
     assert len(fake.pr_calls) == 1
+
+
+def test_repo_config_overrides_test_command(tmp_path: Path) -> None:
+    remote = _remote_with_files(tmp_path, {".greengate.yml": 'test_command: "test -f hello.txt"\n'})
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("hello.txt"), test_command="false")
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened", updated.evidence
+    assert updated.evidence["test_command"] == "test -f hello.txt"
+
+
+def test_repo_config_forbidden_path(tmp_path: Path) -> None:
+    remote = _remote_with_files(
+        tmp_path, {".greengate.yml": 'paths:\n  forbidden: ["generated/**"]\n'}
+    )
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("generated/out.txt"))
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "policy_denied"
+    assert fake.pr_calls == []
+
+
+def test_repo_config_skip(tmp_path: Path) -> None:
+    remote = _remote_with_files(
+        tmp_path, {".greengate.yml": "skip: true\nskip_reason: docs only\n"}
+    )
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("hello.txt"))
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "skipped_by_config"
+    assert updated.evidence["metadata"]["error"] == "docs only"
+
+
+def test_repo_config_invalid(tmp_path: Path) -> None:
+    remote = _remote_with_files(tmp_path, {".greengate.yml": "test_command: [bad]\n"})
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("hello.txt"))
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "config_invalid"
+
+
+def test_repo_config_cannot_downgrade_sandbox(tmp_path: Path) -> None:
+    remote = _remote_with_files(tmp_path, {".greengate.yml": "sandbox: local\n"})
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("hello.txt"), sandbox_policy="required")
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "sandbox_unavailable"

@@ -1,0 +1,24 @@
+# Copy to .greengate.yml in the repository root.
+# GreenGate reads this from the checked-out base branch before running an Agent.
+
+# Command used to verify the Agent patch. Falls back to GREENGATE_TEST_COMMAND.
+test_command: "uv run pytest -q"
+
+# required | preferred | local. Falls back to GREENGATE_SANDBOX_POLICY.
+sandbox: required
+
+# Per-run token budget. 0 means unlimited. Falls back to GREENGATE_MAX_TOKENS.
+max_tokens: 200000
+
+# Set skip: true to opt this repository out without changing GreenGate config.
+# skip: true
+# skip_reason: "docs-only repository"
+
+paths:
+  # Never allow these paths through, even with approval.
+  forbidden:
+    - "infra/prod/**"
+  # Allow these into a Draft PR, but require human approval first.
+  review:
+    - "deploy/**"
+    - "migrations/**"
