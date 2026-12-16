@@ -36,6 +36,10 @@ class Settings:
     agent_env_allowlist: tuple[str, ...] = ()
     test_command: str = ""
     dry_run: bool = False
+    sandbox_policy: str = "required"
+    sandbox_image: str = "greengate-sandbox:latest"
+    sandbox_network: str = "none"
+    rerun_flaky: bool = True
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -56,12 +60,22 @@ class Settings:
             ),
             test_command=os.getenv("GREENGATE_TEST_COMMAND", ""),
             dry_run=os.getenv("GREENGATE_DRY_RUN", "").lower() in {"1", "true", "yes", "on"},
+            sandbox_policy=os.getenv("GREENGATE_SANDBOX_POLICY", "required"),
+            sandbox_image=os.getenv("GREENGATE_SANDBOX_IMAGE", "greengate-sandbox:latest"),
+            sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
+            rerun_flaky=os.getenv("GREENGATE_RERUN_FLAKY", "1").lower()
+            not in {"0", "false", "no", "off"},
         )
 
 
 class ClassifyRequest(BaseModel):
     logs: str = Field(min_length=1)
     job_name: str | None = None
+
+
+class ApproveRequest(BaseModel):
+    note: str | None = None
+    actor: str = "operator"
 
 
 def _run_dict(record: Any) -> dict[str, Any]:
@@ -84,6 +98,10 @@ def create_app(
             env_allowlist=settings.agent_env_allowlist,
             test_command=settings.test_command,
             dry_run=settings.dry_run,
+            sandbox_policy=settings.sandbox_policy,
+            sandbox_image=settings.sandbox_image,
+            sandbox_network=settings.sandbox_network,
+            rerun_flaky=settings.rerun_flaky,
         ),
     )
 
@@ -154,6 +172,40 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
         updated = runner.process(run_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"run": _run_dict(updated)}
+
+    @app.get("/api/runs/{run_id}/patch")
+    def get_patch(run_id: str) -> JSONResponse:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        patch_text = store.get_patch(run_id)
+        if patch_text is None:
+            raise HTTPException(status_code=404, detail="patch_not_found")
+        return JSONResponse({"run_id": run_id, "patch": patch_text})
+
+    @app.post("/api/runs/{run_id}/approve")
+    def approve(run_id: str, payload: ApproveRequest) -> dict[str, Any]:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        if record.approval_status != "pending":
+            raise HTTPException(status_code=409, detail="approval_not_pending")
+        updated = runner.approve(run_id, actor=payload.actor, note=payload.note)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"run": _run_dict(updated)}
+
+    @app.post("/api/runs/{run_id}/reject")
+    def reject(run_id: str, payload: ApproveRequest) -> dict[str, Any]:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        if record.approval_status != "pending":
+            raise HTTPException(status_code=409, detail="approval_not_pending")
+        updated = runner.reject(run_id, actor=payload.actor, note=payload.note)
         if updated is None:
             raise HTTPException(status_code=404, detail="not_found")
         return {"run": _run_dict(updated)}

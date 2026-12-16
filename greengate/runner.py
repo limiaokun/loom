@@ -15,7 +15,9 @@ from greengate.agent import AgentConfig, AgentOutcome, run_agent
 from greengate.classify import classify_failure
 from greengate.evidence import build_evidence, redact
 from greengate.github import GitHubClient, client_for_repository
-from greengate.models import FailureAssessment, WorkflowFailure
+from greengate.models import FailureAssessment, FailureClass, WorkflowFailure
+from greengate.policy import evaluate_paths
+from greengate.sandbox import SandboxDecision, build_docker_command, resolve_sandbox
 from greengate.store import RunRecord, RunStore
 
 _FAILED_JOB_CONCLUSIONS = {"failure", "timed_out"}
@@ -31,6 +33,17 @@ class RunSettings:
     clear_proxy: bool = True
     env_allowlist: tuple[str, ...] = ()
     timeout_seconds: int = 1800
+    sandbox_policy: str = "required"
+    sandbox_image: str = "greengate-sandbox:latest"
+    sandbox_network: str = "none"
+    rerun_flaky: bool = True
+
+
+def _failure_class(value: str) -> FailureClass:
+    try:
+        return FailureClass(value)
+    except ValueError:
+        return FailureClass.UNKNOWN
 
 
 def _failure_from_record(record: RunRecord) -> WorkflowFailure:
@@ -64,15 +77,37 @@ def _git(args: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> st
     return completed.stdout.strip()
 
 
-def _run_test(command: str, cwd: Path, env: dict[str, str]) -> tuple[str, str, int]:
+def _run_test(
+    command: str,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    sandbox: SandboxDecision | None = None,
+    image: str = "",
+    network: str = "none",
+) -> tuple[str, str, int]:
     if not command.strip():
         return "not_configured", "", -1
+    argv = ["sh", "-c", command]
+    run_env = env
+    if sandbox is not None and sandbox.mode == "docker" and image:
+        argv = build_docker_command(
+            argv,
+            repo_dir=cwd,
+            image=image,
+            network=network,
+            env_allowlist=(),
+        )
+        run_env = {
+            key: value
+            for key, value in env.items()
+            if key.upper() in {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"}
+        }
     try:
         completed = subprocess.run(
-            command,
+            argv,
             cwd=cwd,
-            env=env,
-            shell=True,
+            env=run_env,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -97,11 +132,18 @@ class Runner:
         *,
         github_factory: Callable[[str], GitHubClient] = client_for_repository,
         agent_runner: Callable[..., AgentOutcome] = run_agent,
+        docker_check: Callable[[], bool] | None = None,
     ) -> None:
         self.store = store
         self.settings = settings
         self.github_factory = github_factory
         self.agent_runner = agent_runner
+        self._docker_check = docker_check
+
+    def _resolve_sandbox(self) -> SandboxDecision:
+        if self._docker_check is None:
+            return resolve_sandbox(self.settings.sandbox_policy)
+        return resolve_sandbox(self.settings.sandbox_policy, docker_check=self._docker_check)
 
     def process(self, run_id: str) -> RunRecord | None:
         record = self.store.get_run(run_id)
@@ -114,7 +156,7 @@ class Runner:
             return self.store.update_assessment(
                 record.id,
                 FailureAssessment(
-                    failure_class=record.failure_class,  # type: ignore[arg-type]
+                    failure_class=_failure_class(record.failure_class),
                     confidence=0.0,
                     reasons=[f"runner error: {type(exc).__name__}"],
                     auto_fixable=False,
@@ -147,6 +189,39 @@ class Runner:
         )
         base_evidence = self._evidence(record, assessment, logs=logs)
         if not assessment.auto_fixable:
+            if assessment.rerun_first and self.settings.rerun_flaky:
+                try:
+                    client.rerun_failed_jobs(record.workflow_run_id)
+                except Exception as exc:  # noqa: BLE001
+                    evidence = replace(
+                        base_evidence,
+                        metadata={
+                            **base_evidence.metadata,
+                            "rerun_error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                    return (
+                        self.store.update_assessment(
+                            record.id,
+                            assessment,
+                            evidence=evidence.to_dict(),
+                            status="rerun_failed",
+                        )
+                        or record
+                    )
+                evidence = replace(
+                    base_evidence,
+                    metadata={**base_evidence.metadata, "rerun_requested": True},
+                )
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="rerun_requested",
+                    )
+                    or record
+                )
             status = "rerun_recommended" if assessment.rerun_first else "needs_attention"
             return (
                 self.store.update_assessment(
@@ -165,6 +240,22 @@ class Runner:
                         metadata={"error": "GREENGATE_TEST_COMMAND is not configured"},
                     ).to_dict(),
                     status="needs_configuration",
+                )
+                or record
+            )
+
+        sandbox = self._resolve_sandbox()
+        if not sandbox.ok:
+            return (
+                self.store.update_assessment(
+                    record.id,
+                    assessment,
+                    evidence=replace(
+                        base_evidence,
+                        sandbox_mode="",
+                        metadata={"error": sandbox.reason or "sandbox_unavailable"},
+                    ).to_dict(),
+                    status="sandbox_unavailable",
                 )
                 or record
             )
@@ -191,6 +282,9 @@ class Runner:
                 timeout_seconds=self.settings.timeout_seconds,
                 env_allowlist=self.settings.env_allowlist,
                 clear_proxy=self.settings.clear_proxy,
+                sandbox_mode=sandbox.mode,
+                sandbox_image=self.settings.sandbox_image,
+                sandbox_network=self.settings.sandbox_network,
             )
             outcome = self.agent_runner(agent_config, repo_dir=repo_dir, prompt=prompt)
             if outcome.error or not outcome.patch:
@@ -200,6 +294,7 @@ class Runner:
                     logs=logs,
                     outcome=outcome,
                     test_status="not_run",
+                    sandbox_mode=sandbox.mode,
                     error=outcome.error or "agent produced no patch",
                 )
                 return (
@@ -210,7 +305,14 @@ class Runner:
                 )
 
             test_env = dict(os.environ)
-            test_status, test_output, _ = _run_test(self.settings.test_command, repo_dir, test_env)
+            test_status, test_output, _ = _run_test(
+                self.settings.test_command,
+                repo_dir,
+                test_env,
+                sandbox=sandbox,
+                image=self.settings.sandbox_image,
+                network=self.settings.sandbox_network,
+            )
             evidence = self._evidence(
                 record,
                 assessment,
@@ -218,6 +320,7 @@ class Runner:
                 outcome=outcome,
                 test_status=test_status,
                 test_output=test_output,
+                sandbox_mode=sandbox.mode,
             )
             if test_status != "passed":
                 return (
@@ -226,6 +329,41 @@ class Runner:
                     )
                     or record
                 )
+
+            policy = evaluate_paths(outcome.changed_files)
+            evidence = replace(
+                evidence,
+                policy_verdict=policy.verdict,
+                approval="pending" if policy.verdict == "review" else "not_required",
+                metadata={
+                    **evidence.metadata,
+                    "policy_reasons": policy.reasons,
+                    "matched_paths": policy.matched_paths,
+                },
+            )
+            self.store.set_patch(record.id, outcome.patch)
+
+            if policy.verdict == "deny":
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="policy_denied",
+                    )
+                    or record
+                )
+
+            if policy.verdict == "review":
+                updated = self.store.update_assessment(
+                    record.id,
+                    assessment,
+                    evidence=evidence.to_dict(),
+                    status="approval_required",
+                )
+                if updated is not None:
+                    self.store.set_approval(record.id, approval_status="pending")
+                return self.store.get_run(record.id) or updated or record
 
             if self.settings.dry_run:
                 return (
@@ -238,6 +376,104 @@ class Runner:
                     or record
                 )
 
+            return self._publish(
+                record=record,
+                assessment=assessment,
+                evidence=evidence,
+                patch_text=outcome.patch,
+                client=client,
+            )
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+    def approve(self, run_id: str, *, actor: str, note: str | None = None) -> RunRecord | None:
+        record = self.store.get_run(run_id)
+        if record is None:
+            return None
+        if record.approval_status != "pending":
+            return record
+        self.store.set_approval(
+            run_id,
+            approval_status="approved",
+            note=note,
+            actor=actor,
+            status="approved",
+        )
+        patch_text = self.store.get_patch(run_id)
+        if not patch_text:
+            return self.store.get_run(run_id)
+        assessment = FailureAssessment(
+            failure_class=_failure_class(record.failure_class),
+            confidence=0.0,
+            reasons=["approved by human"],
+            auto_fixable=True,
+            rerun_first=False,
+            summary="",
+        )
+        client = self.github_factory(record.repository)
+        try:
+            evidence = self._evidence(
+                record,
+                assessment,
+                patch=patch_text,
+                sandbox_mode=(record.evidence or {}).get("sandbox_mode", "local"),
+            )
+            evidence = replace(evidence, approval="approved", policy_verdict="review")
+            return self._publish(
+                record=record,
+                assessment=assessment,
+                evidence=evidence,
+                patch_text=patch_text,
+                client=client,
+            )
+        except Exception as exc:  # noqa: BLE001
+            evidence = self._evidence(
+                record,
+                assessment,
+                patch=patch_text,
+                sandbox_mode=(record.evidence or {}).get("sandbox_mode", "local"),
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return self.store.update_assessment(
+                record.id, assessment, evidence=evidence.to_dict(), status="publish_failed"
+            )
+
+    def reject(self, run_id: str, *, actor: str, note: str | None = None) -> RunRecord | None:
+        record = self.store.get_run(run_id)
+        if record is None:
+            return None
+        if record.approval_status != "pending":
+            return record
+        return self.store.set_approval(
+            run_id,
+            approval_status="rejected",
+            note=note,
+            actor=actor,
+            status="rejected",
+        )
+
+    def _publish(
+        self,
+        *,
+        record: RunRecord,
+        assessment: FailureAssessment,
+        evidence: Any,
+        patch_text: str,
+        client: GitHubClient,
+    ) -> RunRecord:
+        workdir = Path(tempfile.mkdtemp(prefix="greengate-publish-"))
+        try:
+            repo_dir = workdir / "repo"
+            clone_args = ["clone", "--depth", "1"]
+            if record.branch:
+                clone_args.extend(["--branch", record.branch])
+            clone_args.extend([client.clone_url, str(repo_dir)])
+            env_git = dict(os.environ)
+            env_git["GIT_TERMINAL_PROMPT"] = "0"
+            _git(clone_args, workdir, env=env_git)
+            patch_file = workdir / "changes.patch"
+            patch_file.write_text(patch_text, encoding="utf-8")
+            _git(["apply", "--whitespace=nowarn", str(patch_file)], repo_dir, env=env_git)
             head_branch = f"greengate/ci-{record.workflow_run_id}"
             _git(["checkout", "-B", head_branch], repo_dir, env=env_git)
             _git(["add", "-A"], repo_dir, env=env_git)
@@ -270,7 +506,7 @@ class Runner:
                 title="Patch ready for human review",
                 summary=(
                     f"Failure class: {assessment.failure_class.value}. "
-                    f"Tests: {test_status}. Draft PR: {pr_url or 'created'}"
+                    f"Tests: {evidence.test_status}. Draft PR: {pr_url or 'created'}"
                 ),
                 details_url=pr_url or None,
             )
@@ -309,17 +545,22 @@ class Runner:
         *,
         logs: str = "",
         outcome: AgentOutcome | None = None,
+        patch: str | None = None,
         test_status: str = "not_run",
         test_output: str = "",
+        sandbox_mode: str = "local",
         error: str | None = None,
     ):
         effective = assessment or FailureAssessment(
-            failure_class=record.failure_class,  # type: ignore[arg-type]
+            failure_class=_failure_class(record.failure_class),
             confidence=0.0,
             reasons=[],
             auto_fixable=False,
             rerun_first=False,
             summary="",
+        )
+        patch_bytes = (
+            patch.encode() if patch is not None else (outcome.patch.encode() if outcome else b"")
         )
         evidence = build_evidence(
             _failure_from_record(record),
@@ -329,8 +570,8 @@ class Runner:
             agent_model=outcome.model if outcome else self.settings.agent_model,
             prompt="",
             attempt_id="",
-            sandbox_mode="local",
-            patch=(outcome.patch.encode() if outcome else b""),
+            sandbox_mode=sandbox_mode,
+            patch=patch_bytes,
             changed_files=outcome.changed_files if outcome else [],
             test_command=self.settings.test_command or None,
             test_status=test_status,

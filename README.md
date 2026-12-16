@@ -22,15 +22,18 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - GitHub `workflow_run` webhook 验签与失败接收
 - GitHub Actions 失败 job 日志拉取
 - 失败分类器（code / test / build / lint / dependency / infra / auth / flaky / unknown）
-- 本机 Codex / Claude Code / DeepSeek Harness 执行，收集 patch
+- Flake / 超时失败自动调用 `rerun-failed-jobs`，不消耗 Agent
+- 沙箱策略：`required` 默认 fail-closed；无 Docker 时拒绝执行并记录原因
+- 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
 - 测试命令门禁
-- Evidence Bundle（失败签名、patch sha256、测试摘要、成本/耗时）
+- 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
+- Evidence Bundle（失败签名、patch sha256、测试摘要、策略结论、成本/耗时）
 - 推送 `greengate/ci-*` 分支、创建 **Draft PR** 与 Check Run
-- SQLite 运行记录、FastAPI API、极简 Runs 控制台
+- SQLite 运行记录、FastAPI API、极简 Runs 控制台、审批 API、`greengate doctor`
 - 单元测试
 
-当前 Agent 在宿主机本地执行，**尚无 Docker 沙箱**；生产使用前必须补隔离。真实 GitHub 日志/PR 需要配置 GitHub App 或
-`GREENGATE_GITHUB_TOKEN`。
+默认 `GREENGATE_SANDBOX_POLICY=required`：本机没有 Docker 时不会静默降级，会返回
+`sandbox_unavailable`。本地开发可显式设为 `local`。
 
 ## 快速开始
 
@@ -49,6 +52,8 @@ GREENGATE_AGENT_BACKEND=codex
 GREENGATE_AGENT_MODEL=auto
 GREENGATE_TEST_COMMAND=uv run pytest -q
 GREENGATE_AUTO_PROCESS=1
+GREENGATE_SANDBOX_POLICY=required
+GREENGATE_SANDBOX_IMAGE=greengate-sandbox:latest
 ```
 
 Magpie/本地网关场景加 `GREENGATE_AGENT_COMMAND=codex`，并确保 Codex 自己的 `CODEX_HOME` 指向已登录配置。
@@ -76,6 +81,9 @@ uv run ruff check .
 | GET | `/api/runs/{id}` | 运行详情 |
 | POST | `/api/runs/{id}/classify` | 用日志分类一次失败 |
 | POST | `/api/runs/{id}/process` | 拉日志、分类、执行 Agent、测试、开 Draft PR |
+| GET | `/api/runs/{id}/patch` | 读取待审批 patch |
+| POST | `/api/runs/{id}/approve` | 批准高风险路径并发布 Draft PR |
+| POST | `/api/runs/{id}/reject` | 拒绝待审批运行 |
 
 ## 设计文档
 

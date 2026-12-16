@@ -72,7 +72,14 @@ def _agent(config, *, repo_dir: Path, prompt: str) -> AgentOutcome:
         exit_code=0,
         timed_out=False,
         output="done",
-        patch="diff --git a/hello.txt b/hello.txt\n+hello\n",
+        patch=(
+            "diff --git a/hello.txt b/hello.txt\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/hello.txt\n"
+            "@@ -0,0 +1 @@\n"
+            "+hello\n"
+        ),
         changed_files=["hello.txt"],
         duration_ms=100,
     )
@@ -107,6 +114,7 @@ def test_runner_opens_draft_pr_and_check(tmp_path: Path) -> None:
             agent_backend="codex",
             test_command=test_cmd,
             dry_run=False,
+            sandbox_policy="local",
         ),
         github_factory=lambda repository: fake,
         agent_runner=_agent,

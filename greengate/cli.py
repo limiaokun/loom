@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -29,6 +32,67 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doctor(_args: argparse.Namespace) -> int:
+    from greengate.github import load_app_credentials
+    from greengate.sandbox import docker_available
+
+    checks: list[dict[str, object]] = []
+    checks.append(
+        {
+            "name": "webhook_secret",
+            "ok": bool((os.getenv("GREENGATE_WEBHOOK_SECRET") or "").strip()),
+            "hint": "set GREENGATE_WEBHOOK_SECRET",
+        }
+    )
+    has_token = bool(
+        (os.getenv("GREENGATE_GITHUB_TOKEN") or "").strip()
+        or (os.getenv("GITHUB_TOKEN") or "").strip()
+    )
+    checks.append(
+        {
+            "name": "github_credentials",
+            "ok": has_token or load_app_credentials() is not None,
+            "hint": "set GREENGATE_GITHUB_TOKEN or GitHub App credentials",
+        }
+    )
+    backend = (os.getenv("GREENGATE_AGENT_BACKEND") or "codex").strip()
+    exe = {
+        "claude-code": "claude",
+        "codex": "codex",
+        "cursor-agent": "cursor-agent",
+        "deepseek-harness": "dsh",
+    }.get(backend)
+    checks.append(
+        {
+            "name": f"agent:{backend}",
+            "ok": bool(exe and shutil.which(exe)),
+            "hint": f"install {exe or backend} and make sure it is logged in",
+        }
+    )
+    checks.append(
+        {
+            "name": "docker",
+            "ok": docker_available(),
+            "hint": "required when GREENGATE_SANDBOX_POLICY=required",
+        }
+    )
+    checks.append(
+        {
+            "name": "test_command",
+            "ok": bool((os.getenv("GREENGATE_TEST_COMMAND") or "").strip()),
+            "hint": "set GREENGATE_TEST_COMMAND to gate patches",
+        }
+    )
+    ok = all(bool(item["ok"]) for item in checks)
+    if _args.json_output:
+        print(json.dumps({"ok": ok, "checks": checks}, ensure_ascii=False, indent=2))
+    else:
+        for item in checks:
+            mark = "OK  " if item["ok"] else "FAIL"
+            print(f"[{mark}] {item['name']}: {item['hint'] if not item['ok'] else 'ready'}")
+    return 0 if ok else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -40,6 +104,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--db", default=None)
     serve.add_argument("--webhook-secret", default=None)
     serve.set_defaults(func=_serve)
+
+    doctor = sub.add_parser("doctor", help="check GreenGate configuration and dependencies")
+    doctor.add_argument("--json", dest="json_output", action="store_true")
+    doctor.set_defaults(func=_doctor)
 
     return parser
 

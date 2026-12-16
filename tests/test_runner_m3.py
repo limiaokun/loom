@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from greengate.agent import AgentOutcome
+from greengate.runner import Runner, RunSettings
+from greengate.store import RunStore
+from greengate.webhook import parse_workflow_run
+
+
+@dataclass
+class FakeGitHub:
+    clone_url_path: Path
+    logs: str = "FAILED tests/test_x.py::test_x - AssertionError"
+    reruns: int = 0
+    pr_calls: list = field(default_factory=list)
+    check_calls: list = field(default_factory=list)
+
+    @property
+    def clone_url(self) -> str:
+        return str(self.clone_url_path)
+
+    def get_workflow_jobs(self, run_id):
+        return [{"id": 1, "name": "tests", "conclusion": "failure", "logs_url": ""}]
+
+    def download_job_logs(self, job):
+        return self.logs
+
+    def rerun_failed_jobs(self, workflow_run_id):
+        self.reruns += 1
+
+    def get_repo(self):
+        return {"default_branch": "main"}
+
+    def create_draft_pull_request(self, **kwargs):
+        self.pr_calls.append(kwargs)
+        return {"html_url": "https://example.test/pr/1"}
+
+    def create_check_run(self, **kwargs):
+        self.check_calls.append(kwargs)
+        return {"id": 1}
+
+
+def _git(args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _remote(tmp_path: Path) -> Path:
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(["init"], seed)
+    _git(["config", "user.name", "t"], seed)
+    _git(["config", "user.email", "t@example.com"], seed)
+    (seed / "README.md").write_text("demo\n", encoding="utf-8")
+    _git(["add", "-A"], seed)
+    _git(["commit", "-m", "init"], seed)
+    bare = tmp_path / "remote.git"
+    _git(["init", "--bare", str(bare)], tmp_path)
+    _git(["remote", "add", "origin", str(bare)], seed)
+    _git(["push", "origin", "HEAD:main"], seed)
+    return bare
+
+
+def _record(store: RunStore, workflow_run_id: int = 7):
+    failure = parse_workflow_run(
+        {
+            "action": "completed",
+            "repository": {"full_name": "acme/demo"},
+            "workflow_run": {
+                "id": workflow_run_id,
+                "name": "CI",
+                "conclusion": "failure",
+                "head_branch": "main",
+                "head_sha": "abc123",
+                "event": "push",
+            },
+        }
+    )
+    assert failure is not None
+    return store.create_run(failure)
+
+
+def _agent_creating(path: str, content: str = "hello\n"):
+    def _run(config, *, repo_dir: Path, prompt: str) -> AgentOutcome:
+        target = repo_dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        patch = (
+            f"diff --git a/{path} b/{path}\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            f"+++ b/{path}\n"
+            "@@ -0,0 +1 @@\n"
+            f"+{content.strip()}\n"
+        )
+        return AgentOutcome(
+            backend="codex",
+            model="test-model",
+            command_display=["codex"],
+            exit_code=0,
+            timed_out=False,
+            output="done",
+            patch=patch,
+            changed_files=[path],
+            duration_ms=50,
+        )
+
+    return _run
+
+
+def _runner(store, fake, agent, **overrides):
+    settings = RunSettings(
+        agent_backend="codex",
+        test_command=overrides.pop("test_command", "true"),
+        sandbox_policy=overrides.pop("sandbox_policy", "local"),
+        **overrides,
+    )
+    return Runner(
+        store,
+        settings,
+        github_factory=lambda repository: fake,
+        agent_runner=agent,
+    )
+
+
+def test_sandbox_required_fails_closed(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=tmp_path)
+    runner = _runner(
+        store,
+        fake,
+        _agent_creating("hello.txt"),
+        sandbox_policy="required",
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "sandbox_unavailable"
+    assert fake.pr_calls == []
+
+
+def test_flaky_failure_requests_rerun_without_agent(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(
+        clone_url_path=tmp_path,
+        logs="connection reset by peer while downloading dependency",
+    )
+    called = []
+
+    def _agent(config, *, repo_dir, prompt):
+        called.append(True)
+        raise AssertionError("agent should not run for flaky failure")
+
+    runner = _runner(store, fake, _agent)
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "rerun_requested"
+    assert fake.reruns == 1
+    assert called == []
+    assert updated.evidence["metadata"]["rerun_requested"] is True
+
+
+def test_review_path_requires_approval_then_publishes(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("Dockerfile", "FROM scratch\n"))
+
+    pending = runner.process(record.id)
+    assert pending is not None
+    assert pending.status == "approval_required"
+    assert pending.approval_status == "pending"
+    assert fake.pr_calls == []
+    assert pending.has_patch is True
+
+    approved = runner.approve(record.id, actor="alice", note="looks safe")
+    assert approved is not None
+    assert approved.status == "pr_opened"
+    assert approved.approval_status == "approved"
+    assert approved.evidence["approval"] == "approved"
+    assert fake.pr_calls and fake.pr_calls[0]["head"].startswith("greengate/ci-")
+
+
+def test_forbidden_path_is_denied(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(
+        store,
+        fake,
+        _agent_creating(".github/workflows/ci.yml", "on: push\n"),
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "policy_denied"
+    assert updated.evidence["policy_verdict"] == "deny"
+    assert fake.pr_calls == []

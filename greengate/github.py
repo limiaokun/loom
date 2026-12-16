@@ -125,6 +125,12 @@ class GitHubClient:
             raise RuntimeError(f"github logs -> {response.status_code}: {response.text[:200]}")
         return response.text
 
+    def rerun_failed_jobs(self, workflow_run_id: int) -> None:
+        self._request(
+            "POST",
+            f"/repos/{self.repository}/actions/runs/{workflow_run_id}/rerun-failed-jobs",
+        )
+
     def create_check_run(
         self,
         *,

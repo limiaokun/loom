@@ -153,6 +153,11 @@
             <button onclick="processRun()" id="process-btn">执行修复</button>
             <span class="note" id="classify-result"></span>
           </div>
+          <div class="row" id="approval-row" style="display:none">
+            <button onclick="approveRun()" id="approve-btn">批准并开 Draft PR</button>
+            <button onclick="rejectRun()" id="reject-btn">拒绝</button>
+            <span class="note" id="approval-result"></span>
+          </div>
         </div>
       </section>
     </div>
@@ -229,6 +234,8 @@
           ['Evidence digest', evidence.patch_sha256 ? evidence.patch_sha256.slice(0, 16) + '…' : '—'],
           ['Agent', evidence.agent_backend ? evidence.agent_backend + (evidence.agent_model ? ' / ' + evidence.agent_model : '') : '—'],
           ['Tests', evidence.test_status || '—'],
+          ['Policy', evidence.policy_verdict || '—'],
+          ['Approval', run.approval_status || '—'],
           ['Draft PR', evidence.draft_pr_url || '—'],
           ['Status', run.status],
         ];
@@ -236,6 +243,9 @@
           `<div class="kv"><div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div></div>`
         ).join('');
         document.getElementById('classify-result').textContent = '';
+        document.getElementById('approval-result').textContent = '';
+        document.getElementById('approval-row').style.display =
+          run.approval_status === 'pending' ? 'flex' : 'none';
         document.getElementById('logs').value = '';
         document.getElementById('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
@@ -284,6 +294,27 @@
           button.disabled = false;
         }
       }
+
+      async function approvalAction(action) {
+        if (!currentRun) return;
+        document.getElementById('approval-result').textContent = action === 'approve' ? '提交中…' : '拒绝中…';
+        try {
+          const res = await fetch('/api/runs/' + encodeURIComponent(currentRun.id) + '/' + action, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ actor: 'operator' })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || data.error || res.status);
+          document.getElementById('approval-result').textContent = '状态：' + data.run.status;
+          await loadRuns();
+          openDetail(data.run);
+        } catch (err) {
+          document.getElementById('approval-result').textContent = '失败：' + err.message;
+        }
+      }
+      function approveRun() { approvalAction('approve'); }
+      function rejectRun() { approvalAction('reject'); }
 
       function toggleDocs() {
         alert('GreenGate 0.1 MVP\n\n1. GitHub Actions 失败 webhook\n2. 失败分类（代码/测试/构建/Lint/依赖/基础设施/权限/Flake）\n3. 本地 Agent 修复（下一步）\n4. Evidence Bundle + Draft PR（下一步）');

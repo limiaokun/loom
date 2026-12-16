@@ -94,3 +94,20 @@ def test_webhook_creates_run_and_classifies(tmp_path: Path) -> None:
     detail = client.get(f"/api/runs/{run['id']}").json()["run"]
     assert detail["status"] == "classified"
     assert detail["auto_fixable"] is True
+
+
+def test_approval_endpoints(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    # A fresh run has no pending approval.
+    response = client.post(f"/api/runs/{run['id']}/approve", json={"actor": "alice"})
+    assert response.status_code == 409
+
+
+def test_patch_endpoint_404_when_missing(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    response = client.get(f"/api/runs/{run['id']}/patch")
+    assert response.status_code == 404

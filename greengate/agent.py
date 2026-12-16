@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from greengate.evidence import redact
+from greengate.sandbox import build_docker_command
 
 _EXECUTABLES = {
     "claude-code": "claude",
@@ -31,6 +32,9 @@ class AgentConfig:
     timeout_seconds: int = 300
     env_allowlist: tuple[str, ...] = ()
     clear_proxy: bool = True
+    sandbox_mode: str = "local"
+    sandbox_image: str = ""
+    sandbox_network: str = "none"
 
 
 @dataclass(frozen=True)
@@ -183,6 +187,17 @@ def run_agent(
         )
     try:
         argv, stdin_text, env = _build_invocation(config, prompt=prompt)
+        if config.sandbox_mode == "docker":
+            if not config.sandbox_image:
+                raise RuntimeError("sandbox_image is required for docker sandbox")
+            argv = build_docker_command(
+                argv,
+                repo_dir=repo_dir,
+                image=config.sandbox_image,
+                network=config.sandbox_network,
+                env_allowlist=config.env_allowlist,
+                extra_env=env,
+            )
     except Exception as exc:  # noqa: BLE001
         return AgentOutcome(
             backend=config.backend,

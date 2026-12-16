@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS runs (
   rerun_first INTEGER NOT NULL DEFAULT 0,
   evidence_json TEXT,
   payload_json TEXT,
+  patch_text TEXT,
+  approval_status TEXT NOT NULL DEFAULT 'not_required',
+  approval_note TEXT,
+  approved_by TEXT,
+  approved_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -57,6 +62,11 @@ class RunRecord:
     evidence: dict[str, Any] | None
     created_at: str
     updated_at: str
+    approval_status: str = "not_required"
+    approval_note: str | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+    has_patch: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -68,6 +78,16 @@ class RunStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
+            for name, ddl in (
+                ("patch_text", "TEXT"),
+                ("approval_status", "TEXT NOT NULL DEFAULT 'not_required'"),
+                ("approval_note", "TEXT"),
+                ("approved_by", "TEXT"),
+                ("approved_at", "TEXT"),
+            ):
+                if name not in cols:
+                    conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {ddl}")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -149,6 +169,49 @@ class RunStore:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._from_row(row)
 
+    def set_patch(self, run_id: str, patch_text: str) -> None:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET patch_text=?, updated_at=? WHERE id=?",
+                (patch_text, now, run_id),
+            )
+            conn.commit()
+
+    def get_patch(self, run_id: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT patch_text FROM runs WHERE id=?", (run_id,)).fetchone()
+        return None if row is None else row["patch_text"]
+
+    def set_approval(
+        self,
+        run_id: str,
+        *,
+        approval_status: str,
+        note: str | None = None,
+        actor: str | None = None,
+        status: str | None = None,
+    ) -> RunRecord | None:
+        now = _now()
+        with self._connect() as conn:
+            sets = ["approval_status=?", "approval_note=COALESCE(?, approval_note)", "updated_at=?"]
+            params: list[Any] = [approval_status, note, now]
+            if actor is not None:
+                sets.append("approved_by=?")
+                params.append(actor)
+                sets.append("approved_at=?")
+                params.append(now)
+            if status is not None:
+                sets.append("status=?")
+                params.append(status)
+            params.append(run_id)
+            cur = conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE id=?", params)
+            conn.commit()
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        return self._from_row(row)
+
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
@@ -198,4 +261,9 @@ class RunStore:
             evidence=evidence,
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
+            approval_status=str(row["approval_status"] or "not_required"),
+            approval_note=row["approval_note"],
+            approved_by=row["approved_by"],
+            approved_at=row["approved_at"],
+            has_patch=bool(row["patch_text"]),
         )

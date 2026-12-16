@@ -44,8 +44,9 @@ workflow_run failed
 ## 当前进度
 
 - M1 已完成：webhook、失败分类、Evidence、Runs 控制台。
-- M2 已有代码路径：GitHub 日志、Codex/Claude/DSH 执行、测试、Draft PR、Check Run。
-- 仍缺：Docker 沙箱默认化、flake rerun、审批 UI、真实仓库试点。
+- M2 已完成：GitHub 日志、Codex/Claude/DSH 执行、测试、Draft PR、Check Run。
+- M3 已完成：沙箱 fail-closed、flake rerun、路径策略/审批、doctor、审批控制台。
+- 仍缺：真实 GitHub App 仓库试点、Docker 沙箱镜像构建、成本采集、Check Run 细节。
 
 ## MVP 验收
 
