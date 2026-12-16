@@ -78,6 +78,17 @@ uv run pytest
 uv run ruff check .
 ```
 
+## 离线校验证据包
+
+导出 Evidence Bundle JSON 后，可离线校验摘要与 patch sha256：
+
+```bash
+uv run greengate verify --evidence greengate-run_123.json --patch changes.patch
+uv run greengate verify --evidence greengate-run_123.json --patch changes.patch --json
+```
+
+校验通过返回 `0`，证据或 patch 不匹配返回 `2`，文件缺失、不可读或 JSON 无效返回 `1`。
+
 ## API
 
 | 方法 | 路径 | 说明 |

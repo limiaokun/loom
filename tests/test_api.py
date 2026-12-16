@@ -253,3 +253,28 @@ def test_repository_allowlist(tmp_path: Path) -> None:
     assert response.status_code == 202
     assert response.json()["reason"] == "repository_not_allowed"
     assert client.get("/api/runs").json()["runs"] == []
+
+
+def test_runs_api_pagination_and_sorting(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    for workflow_run_id in (1001, 1002, 1003):
+        payload = _payload()
+        payload["workflow_run"]["id"] = workflow_run_id
+        body, headers = _signed(payload)
+        response = client.post("/webhook/github", content=body, headers=headers)
+        assert response.status_code == 202
+
+    default = client.get("/api/runs").json()
+    assert default["total"] == 3
+    assert len(default["runs"]) == 3
+
+    page = client.get("/api/runs?limit=1&offset=1").json()
+    assert page["total"] == 3
+    assert page["limit"] == 1
+    assert page["offset"] == 1
+    assert len(page["runs"]) == 1
+    assert page["runs"][0]["id"] != default["runs"][0]["id"]
+
+    sorted_response = client.get("/api/runs?sort=updated_at&order=asc")
+    assert sorted_response.status_code == 200
+    assert sorted_response.json()["total"] == 3

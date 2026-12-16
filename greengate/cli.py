@@ -206,6 +206,40 @@ def _demo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify(args: argparse.Namespace) -> int:
+    from greengate.verify import verify_evidence
+
+    try:
+        evidence = json.loads(Path(args.evidence).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        print(f"greengate: could not read evidence: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(evidence, dict):
+        print("greengate: evidence JSON must be an object", file=sys.stderr)
+        return 1
+
+    patch_text: str | None = None
+    if args.patch is not None:
+        try:
+            patch_text = Path(args.patch).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            print(f"greengate: could not read patch: {exc}", file=sys.stderr)
+            return 1
+
+    result = verify_evidence(evidence, patch_text=patch_text)
+    if args.json_output:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        status = "valid" if result["ok"] else "invalid"
+        print(f"evidence: {status}")
+        print(f"digest: {result['digest']}")
+        print(f"stored_digest: {result['stored_digest'] or 'none'}")
+        print(f"patch_sha256_matches: {str(result['patch_sha256_matches']).lower()}")
+        for error in result["errors"]:
+            print(f"error: {error}")
+    return 0 if result["ok"] else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -227,6 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--port", type=int, default=8790)
     demo.add_argument("--local", action="store_true", help="label evidence as local sandbox")
     demo.set_defaults(func=_demo)
+
+    verify = sub.add_parser("verify", help="verify an exported evidence bundle offline")
+    verify.add_argument("--evidence", required=True, help="path to exported evidence JSON")
+    verify.add_argument("--patch", default=None, help="path to patch text to verify")
+    verify.add_argument("--json", dest="json_output", action="store_true")
+    verify.set_defaults(func=_verify)
 
     return parser
 

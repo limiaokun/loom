@@ -316,25 +316,43 @@ def create_app(
     @app.get("/api/runs")
     def list_runs(
         limit: int = 50,
+        offset: int = 0,
+        sort: str = "created_at",
+        order: str = "desc",
         status: str | None = None,
         failure_class: str | None = None,
         q: str | None = None,
     ) -> dict[str, Any]:
-        runs = store.list_runs(limit=200)
-        if status:
-            runs = [r for r in runs if r.status == status]
-        if failure_class:
-            runs = [r for r in runs if r.failure_class == failure_class]
-        if q:
-            needle = q.lower()
-            runs = [
-                r
-                for r in runs
-                if needle in r.repository.lower()
-                or needle in r.workflow_name.lower()
-                or needle in r.id.lower()
-            ]
-        return {"runs": [_run_dict(record) for record in runs[: max(1, min(limit, 200))]]}
+        limit = max(1, min(limit, 200))
+        offset = max(0, offset)
+        if status or failure_class or q:
+            # Filtering is Python-side over at most 200 runs ordered by the requested
+            # sort/order, so filtered totals only cover that 200-run window.
+            runs = store.list_runs(limit=200, order=order, order_by=sort)
+            if status:
+                runs = [r for r in runs if r.status == status]
+            if failure_class:
+                runs = [r for r in runs if r.failure_class == failure_class]
+            if q:
+                needle = q.lower()
+                runs = [
+                    r
+                    for r in runs
+                    if needle in r.repository.lower()
+                    or needle in r.workflow_name.lower()
+                    or needle in r.id.lower()
+                ]
+            total = len(runs)
+            page = runs[offset : offset + limit]
+        else:
+            total = store.count_runs()
+            page = store.list_runs(limit=limit, offset=offset, order=order, order_by=sort)
+        return {
+            "runs": [_run_dict(record) for record in page],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
 
     @app.get("/api/runs/{run_id}/events")
     def get_events(run_id: str) -> dict[str, Any]:

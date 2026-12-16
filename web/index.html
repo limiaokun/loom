@@ -278,6 +278,7 @@
       const state = {
         view: 'runs',
         runs: [],
+        total: 0,
         status: null,
         run: null,
         events: [],
@@ -401,6 +402,7 @@
         params.set('limit', '200');
         const data = await api('/api/runs?' + params.toString());
         state.runs = data.runs || [];
+        state.total = data.total ?? state.runs.length;
       }
 
       async function loadStatus() {
@@ -523,7 +525,7 @@
               <input class="search" placeholder="搜索仓库 / workflow / run id" value="${esc(state.query)}" oninput="setQuery(this.value)" />
             </div>
             <div class="panel">
-              <div class="panel-head"><h2>最近运行</h2><span class="hint">${runs.length} 条</span></div>
+              <div class="panel-head"><h2>最近运行</h2><span class="hint">${state.total} 条${state.total > runs.length ? '（显示 ' + runs.length + '）' : ''}</span></div>
               ${runs.length ? rows : `<div class="empty"><strong>还没有失败的 workflow</strong>配置 GitHub webhook 后，失败的 Actions 会出现在这里。</div>`}
             </div>
           </div>`;

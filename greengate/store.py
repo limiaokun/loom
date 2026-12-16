@@ -362,13 +362,29 @@ class RunStore:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._from_row(row)
 
-    def list_runs(self, limit: int = 50) -> list[RunRecord]:
+    def list_runs(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        order: str = "desc",
+        order_by: str = "created_at",
+    ) -> list[RunRecord]:
         limit = max(1, min(int(limit), 200))
+        offset = max(0, int(offset))
+        order_by_column = "updated_at" if order_by == "updated_at" else "created_at"
+        direction = "ASC" if order == "asc" else "DESC"
+        # Interpolate only allowlisted identifiers/directions; caller values are bound.
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
+                f"SELECT * FROM runs ORDER BY {order_by_column} {direction} LIMIT ? OFFSET ?",
+                (limit, offset),
             ).fetchall()
         return [self._from_row(row) for row in rows]
+
+    def count_runs(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM runs").fetchone()
+        return int(row[0])
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> RunRecord:
