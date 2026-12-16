@@ -217,3 +217,17 @@ def test_evidence_export(tmp_path: Path) -> None:
     assert export.status_code == 200
     assert "attachment" in export.headers["content-disposition"]
     assert export.json()["evidence_digest"]
+
+
+def test_api_token_protects_mutations(tmp_path: Path) -> None:
+    client = _client(tmp_path, api_token="api-secret")
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    denied = client.post(f"/api/runs/{run['id']}/classify", json={"logs": "FAILED test_x"})
+    assert denied.status_code == 401
+    allowed = client.post(
+        f"/api/runs/{run['id']}/classify",
+        json={"logs": "FAILED test_x"},
+        headers={"X-GreenGate-Token": "api-secret"},
+    )
+    assert allowed.status_code == 200

@@ -50,6 +50,7 @@ class Settings:
     rerun_flaky: bool = True
     max_tokens: int = 0
     approval_token: str = ""
+    api_token: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -79,6 +80,7 @@ class Settings:
             not in {"0", "false", "no", "off"},
             max_tokens=int(os.getenv("GREENGATE_MAX_TOKENS", "0") or "0"),
             approval_token=os.getenv("GREENGATE_APPROVAL_TOKEN", ""),
+            api_token=os.getenv("GREENGATE_API_TOKEN", ""),
         )
 
 
@@ -231,6 +233,7 @@ def create_app(
                 "dry_run": settings.dry_run,
                 "max_tokens": settings.max_tokens,
                 "approval_token_required": bool(settings.approval_token),
+                "api_token_required": bool(settings.api_token),
             },
             "docker_available": docker_available(),
         }
@@ -290,7 +293,8 @@ def create_app(
         }
 
     @app.post("/api/runs/{run_id}/retry")
-    def retry(run_id: str) -> dict[str, Any]:
+    def retry(run_id: str, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
@@ -311,7 +315,8 @@ def create_app(
         return {"run": _run_dict(record)}
 
     @app.post("/api/runs/{run_id}/process")
-    def process(run_id: str) -> dict[str, Any]:
+    def process(run_id: str, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
@@ -347,6 +352,17 @@ def create_app(
             raise HTTPException(status_code=404, detail="patch_not_found")
         return JSONResponse({"run_id": run_id, "patch": patch_text})
 
+    def _check_api_token(request: Request) -> None:
+        if not settings.api_token:
+            return
+        supplied = request.headers.get("X-GreenGate-Token", "")
+        if not supplied:
+            authorization = request.headers.get("Authorization", "")
+            if authorization.lower().startswith("bearer "):
+                supplied = authorization[7:]
+        if not hmac.compare_digest(supplied, settings.api_token):
+            raise HTTPException(status_code=401, detail="invalid_api_token")
+
     def _check_approval_token(request: Request) -> None:
         if not settings.approval_token:
             return
@@ -356,6 +372,7 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/approve")
     def approve(run_id: str, payload: ApproveRequest, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         _check_approval_token(request)
         record = store.get_run(run_id)
         if record is None:
@@ -369,6 +386,7 @@ def create_app(
 
     @app.post("/api/runs/{run_id}/reject")
     def reject(run_id: str, payload: ApproveRequest, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         _check_approval_token(request)
         record = store.get_run(run_id)
         if record is None:
@@ -381,7 +399,8 @@ def create_app(
         return {"run": _run_dict(updated)}
 
     @app.post("/api/runs/{run_id}/classify")
-    def classify(run_id: str, payload: ClassifyRequest) -> dict[str, Any]:
+    def classify(run_id: str, payload: ClassifyRequest, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")

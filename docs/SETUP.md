@@ -143,6 +143,23 @@ X-GreenGate-Approval-Token: <random>
 
 控制台会在审批时提示输入令牌。
 
+### API Token
+
+如果服务暴露在可信网络之外，再加一层操作鉴权：
+
+```env
+GREENGATE_API_TOKEN=<random>
+```
+
+启用后，`process`、`retry`、`classify`、`approve`、`reject` 需要：
+
+```http
+X-GreenGate-Token: <random>
+```
+
+Webhook 不走这个 token，仍使用 GitHub 的 HMAC 签名。控制台会在第一次操作时提示输入并保存在
+sessionStorage。
+
 ## 7. 成本控制
 
 ```env

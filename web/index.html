@@ -369,7 +369,22 @@
         return ['received', 'classified', 'approval_required'].includes(status);
       }
 
-      async function api(path, opts) {
+      function ensureApiToken() {
+        if (!(state.status && state.status.settings && state.status.settings.api_token_required)) return true;
+        let token = sessionStorage.getItem('gg_api_token');
+        if (!token) {
+          token = prompt('请输入 GreenGate API Token（X-GreenGate-Token）');
+          if (!token) return false;
+          sessionStorage.setItem('gg_api_token', token);
+        }
+        return true;
+      }
+
+      async function api(path, opts = {}) {
+        const token = sessionStorage.getItem('gg_api_token');
+        if (token) {
+          opts.headers = Object.assign({}, opts.headers || {}, { 'X-GreenGate-Token': token });
+        }
         const res = await fetch(path, opts);
         const text = await res.text();
         let data;
@@ -549,6 +564,7 @@
           ['测试命令', !!cfg.test_command, cfg.test_command || '未配置'],
           ['Token 预算', !cfg.max_tokens || cfg.max_tokens > 0, cfg.max_tokens ? cfg.max_tokens.toLocaleString() + ' / run' : '不限制'],
           ['审批令牌', !cfg.approval_token_required, cfg.approval_token_required ? '已启用（审批需要 X-GreenGate-Approval-Token）' : '未启用'],
+          ['API Token', !cfg.api_token_required, cfg.api_token_required ? '已启用（操作接口需要 X-GreenGate-Token）' : '未启用'],
           ['自动处理', cfg.auto_process, cfg.auto_process ? '开启' : '关闭'],
         ];
         return `
@@ -710,7 +726,7 @@
       }
 
       async function processRun() {
-        if (!state.run || state.busy) return;
+        if (!state.run || state.busy || !ensureApiToken()) return;
         state.busy = true;
         toast('正在拉日志、执行 Agent、跑测试…');
         try {
@@ -728,7 +744,7 @@
       }
 
       async function retryRun() {
-        if (!state.run || state.busy) return;
+        if (!state.run || state.busy || !ensureApiToken()) return;
         state.busy = true;
         try {
           const data = await api('/api/runs/' + encodeURIComponent(state.run.id) + '/retry', { method: 'POST' });
@@ -745,7 +761,7 @@
       }
 
       async function approvalAction(action) {
-        if (!state.run) return;
+        if (!state.run || !ensureApiToken()) return;
         let headers = { 'Content-Type': 'application/json' };
         if (state.status && state.status.settings && state.status.settings.approval_token_required) {
           const token = prompt('请输入审批令牌（X-GreenGate-Approval-Token）');
@@ -779,7 +795,7 @@
       }
 
       async function classifyRun() {
-        if (!state.run) return;
+        if (!state.run || !ensureApiToken()) return;
         const logs = document.getElementById('logs').value.trim();
         if (!logs) { toast('请先粘贴 CI 日志'); return; }
         const el = document.getElementById('classify-result');
