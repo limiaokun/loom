@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GreenGate — AI CI 修复与证据门禁</title>
+    <style>
+      :root {
+        --bg: #f7f7f5;
+        --surface: #ffffff;
+        --border: #e8e8e4;
+        --text: #1b1b1f;
+        --muted: #73737b;
+        --faint: #9a9aa2;
+        --green: #1f9d63;
+        --green-soft: #e8f5ee;
+        --amber: #c98a1b;
+        --amber-soft: #fbf3e2;
+        --red: #d24b4b;
+        --red-soft: #fbecec;
+        --blue: #2f6feb;
+        --blue-soft: #eaf0fd;
+        --radius: 12px;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 14px;
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: inherit; text-decoration: none; }
+      .shell { max-width: 1180px; margin: 0 auto; padding: 32px 24px 60px; }
+      .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.02em; }
+      .mark {
+        width: 32px; height: 32px; border-radius: 9px; background: var(--green);
+        display: grid; place-items: center; color: #fff; font-size: 15px;
+      }
+      .tagline { color: var(--muted); font-size: 12px; margin-top: 2px; }
+      .actions { display: flex; gap: 8px; align-items: center; }
+      button {
+        font: inherit; border: 1px solid var(--border); background: var(--surface);
+        color: var(--text); border-radius: 8px; padding: 8px 12px; cursor: pointer;
+      }
+      button:hover { background: #f0f0ed; }
+      .hero { margin-top: 34px; }
+      h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.03em; margin: 0; }
+      .hero p { color: var(--muted); max-width: 720px; line-height: 1.7; margin: 10px 0 0; }
+      .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 22px; }
+      .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+      .stat .label { color: var(--muted); font-size: 11px; }
+      .stat .value { font-size: 24px; font-weight: 650; margin-top: 8px; letter-spacing: -0.02em; }
+      .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-top: 18px; overflow: hidden; }
+      .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+      .panel-head h2 { font-size: 13px; margin: 0; }
+      .panel-head span { color: var(--faint); font-size: 11px; }
+      .run {
+        display: grid; grid-template-columns: 28px minmax(0, 1fr) 130px 100px 96px;
+        gap: 12px; align-items: center; padding: 13px 16px; border-bottom: 1px solid var(--border);
+        cursor: pointer;
+      }
+      .run:last-child { border-bottom: 0; }
+      .run:hover { background: #fafaf8; }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+      .dot.auto { background: var(--green); }
+      .dot.rerun { background: var(--amber); }
+      .dot.stop { background: var(--red); }
+      .title { font-weight: 550; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sub { color: var(--faint); font-size: 11px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pill { display: inline-flex; align-items: center; width: fit-content; border-radius: 999px; padding: 3px 8px; font-size: 10px; background: #f0f0ed; color: var(--muted); }
+      .pill.green { background: var(--green-soft); color: var(--green); }
+      .pill.amber { background: var(--amber-soft); color: var(--amber); }
+      .pill.red { background: var(--red-soft); color: var(--red); }
+      .pill.blue { background: var(--blue-soft); color: var(--blue); }
+      .meta { color: var(--faint); font-size: 11px; text-align: right; }
+      .empty { padding: 56px 20px; text-align: center; color: var(--faint); }
+      .empty strong { display: block; color: var(--text); font-size: 14px; margin-bottom: 6px; }
+      .detail { margin-top: 18px; display: none; }
+      .detail.open { display: block; }
+      .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
+      .kv { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: #fbfbf9; }
+      .kv .k { color: var(--muted); font-size: 11px; }
+      .kv .v { margin-top: 6px; font-size: 13px; word-break: break-all; }
+      .logs { padding: 0 16px 16px; }
+      textarea {
+        width: 100%; min-height: 140px; border: 1px solid var(--border); border-radius: 10px;
+        padding: 12px; font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+        resize: vertical; background: #fbfbf9;
+      }
+      .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+      .note { color: var(--faint); font-size: 11px; }
+      @media (max-width: 760px) {
+        .stats { grid-template-columns: 1fr 1fr; }
+        .run { grid-template-columns: 24px minmax(0, 1fr) 84px; }
+        .run .pill, .run .meta:nth-child(4) { display: none; }
+        .detail-grid { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="top">
+        <div class="brand">
+          <div class="mark">G</div>
+          <div>
+            <div>GreenGate</div>
+            <div class="tagline">AI CI 修复 · 证据门禁</div>
+          </div>
+        </div>
+        <div class="actions">
+          <button onclick="loadRuns()">刷新</button>
+          <button onclick="toggleDocs()">怎么工作</button>
+        </div>
+      </div>
+
+      <section class="hero">
+        <h1>CI 红了，先判断，再修。</h1>
+        <p>
+          GreenGate 只把代码、测试、构建、Lint、依赖类失败交给本地 Agent；基础设施、权限和 Flake
+          先重跑或报告。修完开 Draft PR，附带执行、补丁、测试和审批证据。
+        </p>
+      </section>
+
+      <div class="stats">
+        <div class="stat"><div class="label">最近运行</div><div class="value" id="total">—</div></div>
+        <div class="stat"><div class="label">可自动修复</div><div class="value" id="fixable">—</div></div>
+        <div class="stat"><div class="label">建议先重跑</div><div class="value" id="rerun">—</div></div>
+        <div class="stat"><div class="label">证据包</div><div class="value" id="evidence">—</div></div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Runs</h2>
+          <span id="updated">加载中…</span>
+        </div>
+        <div id="runs"></div>
+      </section>
+
+      <section class="panel detail" id="detail">
+        <div class="panel-head">
+          <h2 id="detail-title">Run</h2>
+          <button onclick="closeDetail()">关闭</button>
+        </div>
+        <div class="detail-grid" id="detail-grid"></div>
+        <div class="logs">
+          <div class="note">粘贴 CI 日志进行分类；真实日志拉取将在下一步接入。</div>
+          <textarea id="logs" placeholder="FAILED tests/test_checkout.py::test_pay - AssertionError..."></textarea>
+          <div class="row">
+            <button onclick="classifyRun()">分类这次失败</button>
+            <span class="note" id="classify-result"></span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      let currentRun = null;
+
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+      }
+
+      function pillFor(run) {
+        if (run.rerun_first) return '<span class="pill amber">先重跑</span>';
+        if (run.auto_fixable) return '<span class="pill green">可修复</span>';
+        if (run.failure_class === 'auth' || run.failure_class === 'infra') {
+          return '<span class="pill red">' + escapeHtml(run.failure_class) + '</span>';
+        }
+        return '<span class="pill">' + escapeHtml(run.failure_class) + '</span>';
+      }
+
+      function dotFor(run) {
+        if (run.rerun_first) return 'dot rerun';
+        if (run.auto_fixable) return 'dot auto';
+        if (run.failure_class === 'auth' || run.failure_class === 'infra') return 'dot stop';
+        return 'dot';
+      }
+
+      async function loadRuns() {
+        const box = document.getElementById('runs');
+        try {
+          const res = await fetch('/api/runs?limit=100');
+          const data = await res.json();
+          const runs = data.runs || [];
+          document.getElementById('total').textContent = runs.length;
+          document.getElementById('fixable').textContent = runs.filter((r) => r.auto_fixable).length;
+          document.getElementById('rerun').textContent = runs.filter((r) => r.rerun_first).length;
+          document.getElementById('evidence').textContent = runs.filter((r) => r.evidence).length;
+          document.getElementById('updated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+          if (!runs.length) {
+            box.innerHTML = '<div class="empty"><strong>还没有失败的 workflow</strong>配置 GitHub webhook 后，失败的 Actions 会出现在这里。</div>';
+            return;
+          }
+          box.innerHTML = runs.map((run) => `
+            <div class="run" onclick='openDetail(${JSON.stringify(run).replace(/'/g, "&#39;")})'>
+              <span class="${dotFor(run)}"></span>
+              <div>
+                <div class="title">${escapeHtml(run.workflow_name)} · ${escapeHtml(run.repository)}</div>
+                <div class="sub">${escapeHtml(run.branch || '')} ${escapeHtml(run.sha ? run.sha.slice(0, 7) : '')} · ${escapeHtml(run.status)}</div>
+              </div>
+              <div>${pillFor(run)}</div>
+              <div class="pill blue">${escapeHtml(run.failure_class)}</div>
+              <div class="meta">${new Date(run.created_at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+            </div>
+          `).join('');
+        } catch (err) {
+          box.innerHTML = '<div class="empty"><strong>加载失败</strong>' + escapeHtml(err.message) + '</div>';
+        }
+      }
+
+      function openDetail(run) {
+        currentRun = run;
+        document.getElementById('detail').classList.add('open');
+        document.getElementById('detail-title').textContent = run.workflow_name + ' · ' + run.repository;
+        const evidence = run.evidence || {};
+        const rows = [
+          ['Run ID', run.id],
+          ['Workflow run', '#' + run.workflow_run_id],
+          ['Conclusion', run.conclusion],
+          ['Failure class', run.failure_class],
+          ['Auto fixable', run.auto_fixable ? 'yes' : 'no'],
+          ['Rerun first', run.rerun_first ? 'yes' : 'no'],
+          ['Evidence digest', evidence.patch_sha256 ? evidence.patch_sha256.slice(0, 16) + '…' : '—'],
+          ['Status', run.status],
+        ];
+        document.getElementById('detail-grid').innerHTML = rows.map(([k, v]) =>
+          `<div class="kv"><div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div></div>`
+        ).join('');
+        document.getElementById('classify-result').textContent = '';
+        document.getElementById('logs').value = '';
+        document.getElementById('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+
+      function closeDetail() {
+        document.getElementById('detail').classList.remove('open');
+        currentRun = null;
+      }
+
+      async function classifyRun() {
+        if (!currentRun) return;
+        const logs = document.getElementById('logs').value.trim();
+        if (!logs) return;
+        document.getElementById('classify-result').textContent = '分类中…';
+        try {
+          const res = await fetch('/api/runs/' + encodeURIComponent(currentRun.id) + '/classify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ logs })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || data.error || res.status);
+          document.getElementById('classify-result').textContent =
+            data.assessment.failure_class + ' · ' + data.assessment.summary + ' · evidence ' + data.evidence_digest.slice(0, 12) + '…';
+          await loadRuns();
+        } catch (err) {
+          document.getElementById('classify-result').textContent = '失败：' + err.message;
+        }
+      }
+
+      function toggleDocs() {
+        alert('GreenGate 0.1 MVP\n\n1. GitHub Actions 失败 webhook\n2. 失败分类（代码/测试/构建/Lint/依赖/基础设施/权限/Flake）\n3. 本地 Agent 修复（下一步）\n4. Evidence Bundle + Draft PR（下一步）');
+      }
+
+      loadRuns();
+      setInterval(loadRuns, 15000);
+    </script>
+  </body>
+</html>
