@@ -88,6 +88,8 @@ class RunStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
             conn.executescript(_SCHEMA)
             cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
             for name, ddl in (

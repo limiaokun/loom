@@ -7,6 +7,7 @@ fetched through the Actions API; Draft PRs and Check Runs stay draft/human-gated
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,13 +106,38 @@ class GitHubClient:
         }
 
     def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
-        response = self._http.request(
-            method, f"{self.api}{path}", headers=self._headers(), **kwargs
-        )
+        retryable = {429, 500, 502, 503, 504}
+        response: httpx.Response | None = None
+        for attempt in range(3):
+            response = self._http.request(
+                method, f"{self.api}{path}", headers=self._headers(), **kwargs
+            )
+            if response.status_code not in retryable or attempt == 2:
+                break
+            retry_after = response.headers.get("Retry-After")
+            try:
+                delay = float(retry_after) if retry_after else 0.5 * (2**attempt)
+            except ValueError:
+                delay = 0.5 * (2**attempt)
+            time.sleep(min(delay, 5))
+        assert response is not None
         if response.status_code >= 400:
             raise RuntimeError(
                 f"github {method} {path} -> {response.status_code}: {response.text[:300]}"
             )
+        return response
+
+    def _get_with_retry(self, url: str) -> httpx.Response:
+        retryable = {429, 500, 502, 503, 504}
+        response: httpx.Response | None = None
+        for attempt in range(3):
+            response = self._http.get(url, headers=self._headers(), follow_redirects=True)
+            if response.status_code not in retryable or attempt == 2:
+                break
+            time.sleep(min(0.5 * (2**attempt), 5))
+        assert response is not None
+        if response.status_code >= 400:
+            raise RuntimeError(f"github logs -> {response.status_code}: {response.text[:200]}")
         return response
 
     def get_repo(self) -> dict[str, Any]:
@@ -130,10 +156,7 @@ class GitHubClient:
         if not logs_url:
             job_id = job.get("id")
             logs_url = f"{self.api}/repos/{self.repository}/actions/jobs/{job_id}/logs"
-        response = self._http.get(str(logs_url), headers=self._headers(), follow_redirects=True)
-        if response.status_code >= 400:
-            raise RuntimeError(f"github logs -> {response.status_code}: {response.text[:200]}")
-        return response.text
+        return self._get_with_retry(str(logs_url)).text
 
     def rerun_failed_jobs(self, workflow_run_id: int) -> None:
         self._request(

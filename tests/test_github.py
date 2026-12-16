@@ -38,3 +38,19 @@ def test_client_for_repository_reads_enterprise_env(monkeypatch):
     client = client_for_repository("acme/demo")
     assert client.api == "https://ghes.example.com/api/v3"
     assert "ghes.example.com/acme/demo.git" in client.clone_url
+
+
+def test_request_retries_transient_errors(monkeypatch):
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            return httpx.Response(503, text="try later")
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr("greengate.github.time.sleep", lambda _: None)
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = GitHubClient("token", repository="acme/demo", http=http)
+    assert client.get_repo() == {"ok": True}
+    assert calls["n"] == 3
