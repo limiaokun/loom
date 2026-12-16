@@ -15,9 +15,9 @@ from greengate.agent import AgentConfig, AgentOutcome, run_agent
 from greengate.classify import classify_failure
 from greengate.evidence import build_evidence, redact
 from greengate.github import GitHubClient, client_for_repository
-from greengate.models import FailureAssessment, FailureClass, WorkflowFailure
+from greengate.models import EvidenceBundle, FailureAssessment, FailureClass, WorkflowFailure
 from greengate.policy import evaluate_paths
-from greengate.repo_config import load_repo_config
+from greengate.repo_config import RepoConfig, load_repo_config
 from greengate.sandbox import (
     SandboxDecision,
     build_docker_command,
@@ -28,6 +28,7 @@ from greengate.store import RunRecord, RunStore
 
 _FAILED_JOB_CONCLUSIONS = {"failure", "timed_out"}
 _TERMINAL_STATUSES = frozenset({"pr_opened", "approval_required", "approved", "resolved"})
+_SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,22 @@ def _git(args: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> st
     if completed.returncode != 0:
         raise RuntimeError(redact(completed.stderr.strip() or completed.stdout.strip()))
     return completed.stdout.strip()
+
+
+def _sanitized_test_env(env: dict[str, str], allowlist: tuple[str, ...]) -> dict[str, str]:
+    allowed = set(allowlist)
+    cleaned: dict[str, str] = {}
+    for key, value in env.items():
+        upper = key.upper()
+        if key in allowed:
+            cleaned[key] = value
+            continue
+        if upper.startswith("GREENGATE_"):
+            continue
+        if any(marker in upper for marker in _SECRET_MARKERS):
+            continue
+        cleaned[key] = value
+    return cleaned
 
 
 def _run_test(
@@ -172,6 +189,9 @@ class Runner:
             return None
         if record.status in _TERMINAL_STATUSES:
             return record
+        if not self.store.claim_run(run_id):
+            return self.store.get_run(run_id) or record
+        record = self.store.get_run(run_id) or record
         try:
             return self._process(record)
         except Exception as exc:  # noqa: BLE001
@@ -298,7 +318,18 @@ class Runner:
             except RuntimeError as exc:
                 raise RuntimeError(f"git clone failed: {exc}") from exc
 
-            repo_config = load_repo_config(repo_dir)
+            default_branch = str(client.get_repo().get("default_branch") or "main")
+            checked_out_branch = record.branch or default_branch
+            if checked_out_branch == default_branch:
+                repo_config = load_repo_config(repo_dir)
+            else:
+                repo_config = RepoConfig()
+                self._event(
+                    record.id,
+                    "repo_config_ignored",
+                    "ignoring .greengate.yml from a non-default branch",
+                    branch=checked_out_branch,
+                )
             if repo_config.error:
                 evidence = self._evidence(
                     record,
@@ -484,7 +515,7 @@ class Runner:
                     or record
                 )
 
-            test_env = dict(os.environ)
+            test_env = _sanitized_test_env(dict(os.environ), self.settings.env_allowlist)
             test_status, test_output, _ = _run_test(
                 effective_test,
                 repo_dir,
@@ -611,17 +642,17 @@ class Runner:
             return None
         if record.approval_status != "pending":
             return record
-        self.store.set_approval(
-            run_id,
-            approval_status="approved",
-            note=note,
-            actor=actor,
-            status="approved",
-        )
+        if not self.store.claim_approval(run_id):
+            return self.store.get_run(run_id) or record
         self._event(run_id, "approved", f"approved by {actor}", note=note)
         patch_text = self.store.get_patch(run_id)
         if not patch_text:
-            return self.store.get_run(run_id)
+            return self.store.set_approval(
+                run_id,
+                approval_status="pending",
+                note="approved but no patch is stored",
+                status="publish_failed",
+            )
         assessment = FailureAssessment(
             failure_class=_failure_class(record.failure_class),
             confidence=0.0,
@@ -631,31 +662,54 @@ class Runner:
             summary="",
         )
         client = self.github_factory(record.repository)
-        try:
+        evidence = None
+        if record.evidence:
+            try:
+                evidence = EvidenceBundle(**record.evidence)
+            except TypeError:
+                evidence = None
+        if evidence is None:
             evidence = self._evidence(
                 record,
                 assessment,
                 patch=patch_text,
                 sandbox_mode=(record.evidence or {}).get("sandbox_mode", "local"),
             )
-            evidence = replace(evidence, approval="approved", policy_verdict="review")
-            return self._publish(
+        evidence = replace(evidence, approval="approved", policy_verdict="review")
+        try:
+            published = self._publish(
                 record=record,
                 assessment=assessment,
                 evidence=evidence,
                 patch_text=patch_text,
                 client=client,
             )
-        except Exception as exc:  # noqa: BLE001
-            evidence = self._evidence(
-                record,
-                assessment,
-                patch=patch_text,
-                sandbox_mode=(record.evidence or {}).get("sandbox_mode", "local"),
-                error=f"{type(exc).__name__}: {exc}",
+            return (
+                self.store.set_approval(
+                    run_id,
+                    approval_status="approved",
+                    note=note,
+                    actor=actor,
+                    status="pr_opened",
+                )
+                or published
             )
-            return self.store.update_assessment(
-                record.id, assessment, evidence=evidence.to_dict(), status="publish_failed"
+        except Exception as exc:  # noqa: BLE001
+            failed = replace(
+                evidence,
+                metadata={
+                    **(evidence.metadata or {}),
+                    "error": f"{type(exc).__name__}: {exc}",
+                },
+            )
+            self.store.update_assessment(
+                record.id, assessment, evidence=failed.to_dict(), status="publish_failed"
+            )
+            return self.store.set_approval(
+                run_id,
+                approval_status="pending",
+                note=note,
+                status="publish_failed",
             )
 
     def reject(self, run_id: str, *, actor: str, note: str | None = None) -> RunRecord | None:
@@ -711,7 +765,7 @@ class Runner:
                 repo_dir,
                 env=env_git,
             )
-            _git(["push", "origin", head_branch], repo_dir, env=env_git)
+            _git(["push", "--force-with-lease", "origin", head_branch], repo_dir, env=env_git)
             base = record.branch or str(client.get_repo().get("default_branch") or "main")
             pr = None
             lookup = getattr(client, "find_open_pull_request", None)

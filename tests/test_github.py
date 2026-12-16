@@ -54,3 +54,19 @@ def test_request_retries_transient_errors(monkeypatch):
     client = GitHubClient("token", repository="acme/demo", http=http)
     assert client.get_repo() == {"ok": True}
     assert calls["n"] == 3
+
+
+def test_workflow_jobs_are_paginated():
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(200, json={"jobs": [{"id": i} for i in range(100)]})
+        return httpx.Response(200, json={"jobs": [{"id": 100}]})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = GitHubClient("token", repository="acme/demo", http=http)
+    jobs = client.get_workflow_jobs(1)
+    assert len(jobs) == 101
+    assert calls["n"] == 2

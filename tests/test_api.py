@@ -231,6 +231,14 @@ def test_api_token_protects_mutations(tmp_path: Path) -> None:
         headers={"X-GreenGate-Token": "api-secret"},
     )
     assert allowed.status_code == 200
+    assert client.get(f"/api/runs/{run['id']}/evidence").status_code == 401
+    assert (
+        client.get(
+            f"/api/runs/{run['id']}/evidence",
+            headers={"X-GreenGate-Token": "api-secret"},
+        ).status_code
+        == 200
+    )
 
 
 def test_health_and_metrics(tmp_path: Path) -> None:
@@ -278,3 +286,51 @@ def test_runs_api_pagination_and_sorting(tmp_path: Path) -> None:
     sorted_response = client.get("/api/runs?sort=updated_at&order=asc")
     assert sorted_response.status_code == 200
     assert sorted_response.json()["total"] == 3
+
+
+def test_verify_evidence_detects_tampering(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    client.post(
+        f"/api/runs/{run['id']}/classify",
+        json={"logs": "FAILED tests/test_api.py - AssertionError"},
+    )
+    store = client.app.state.store
+    import sqlite3
+
+    with sqlite3.connect(store.path) as conn:
+        conn.execute(
+            "UPDATE runs SET evidence_json=json_set(evidence_json, '$.agent_model', 'tampered') "
+            "WHERE id=?",
+            (run["id"],),
+        )
+        conn.commit()
+    verified = client.post(f"/api/runs/{run['id']}/verify-evidence").json()
+    assert verified["ok"] is False
+    assert verified["digest_matches"] is False
+
+
+def test_classify_and_retry_reject_finalized_runs(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    store = client.app.state.store
+    store.set_status(run["id"], "resolved")
+    assert (
+        client.post(
+            f"/api/runs/{run['id']}/classify",
+            json={"logs": "FAILED tests/test_api.py - AssertionError"},
+        ).status_code
+        == 409
+    )
+    assert client.post(f"/api/runs/{run['id']}/retry").status_code == 409
+
+    store.set_status(run["id"], "pr_opened")
+    assert (
+        client.post(
+            f"/api/runs/{run['id']}/classify",
+            json={"logs": "FAILED tests/test_api.py - AssertionError"},
+        ).status_code
+        == 409
+    )

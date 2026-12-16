@@ -60,3 +60,17 @@ def test_evidence_digest_is_stable_for_same_content():
     evidence = build_evidence(_failure(), assessment, log_text="FAILED")
     fixed = replace(evidence, created_at="2026-12-16T00:00:00Z")
     assert fixed.digest() == replace(fixed).digest()
+
+
+def test_redact_common_cloud_secrets():
+    from greengate.evidence import redact
+
+    text = (
+        "AKIAABCDEFGHIJKLMNOP "
+        "aws_secret_access_key=abcdefghijklmnopqrstuvwxyz0123456789ABCD "
+        "x-api-key: topsecret"
+    )
+    cleaned = redact(text)
+    assert "AKIAABCDEFGHIJKLMNOP" not in cleaned
+    assert "abcdefghijklmnopqrstuvwxyz0123456789ABCD" not in cleaned
+    assert "topsecret" not in cleaned

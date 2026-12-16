@@ -378,6 +378,12 @@
         const m = CLASS_META[cls] || { label: cls, tone: '' };
         return pill(m.label, m.tone);
       }
+      function safeUrl(value) {
+        try {
+          const url = new URL(value, location.origin);
+          return ['http:', 'https:'].includes(url.protocol) ? url.href : '#';
+        } catch { return '#'; }
+      }
       function dotClass(run) {
         if (['pr_opened', 'verified', 'approved', 'resolved'].includes(run.status)) return 'green';
         if (['approval_required', 'approved'].includes(run.status)) return 'violet';
@@ -670,6 +676,7 @@
           ['成本预算', !cfg.max_cost_usd || cfg.max_cost_usd > 0, cfg.max_cost_usd ? '$' + Number(cfg.max_cost_usd).toFixed(4) + ' / run' : '不限制'],
           ['审批令牌', !cfg.approval_token_required, cfg.approval_token_required ? '已启用（审批需要 X-GreenGate-Approval-Token）' : '未启用'],
           ['API Token', !cfg.api_token_required, cfg.api_token_required ? '已启用（操作接口需要 X-GreenGate-Token）' : '未启用'],
+          ['对外暴露', !s.exposure_warning, s.exposure_warning ? '警告：非 loopback 且未设置 API Token' : '安全'],
           ['自动处理', cfg.auto_process, cfg.auto_process ? '开启' : '关闭'],
         ];
         return `
@@ -712,7 +719,7 @@
           actions.push(`<button class="btn danger" onclick="approvalAction('reject')">拒绝</button>`);
         }
         if (r.evidence) {
-          actions.push(`<a class="btn" href="/api/runs/${encodeURIComponent(r.id)}/evidence?download=1" target="_blank" rel="noreferrer">下载证据</a>`);
+          actions.push(`<button class="btn" onclick="downloadEvidence()">下载证据</button>`);
           actions.push(`<button class="btn" onclick="verifyEvidence()">校验证据</button>`);
         }
         if (!['pr_opened', 'approval_required', 'approved'].includes(r.status)) {
@@ -891,6 +898,30 @@
           toast(action === 'approve' ? '已批准并发布' : '已拒绝');
         } catch (err) {
           toast('操作失败：' + err.message);
+        }
+      }
+
+      async function downloadEvidence() {
+        if (!state.run || !ensureApiToken()) return;
+        try {
+          const headers = {};
+          const token = sessionStorage.getItem('gg_api_token');
+          if (token) headers['X-GreenGate-Token'] = token;
+          const res = await fetch(
+            '/api/runs/' + encodeURIComponent(state.run.id) + '/evidence?download=1',
+            { headers }
+          );
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'greengate-' + state.run.id + '.json';
+          link.click();
+          URL.revokeObjectURL(url);
+          toast('证据包已下载');
+        } catch (err) {
+          toast('下载失败：' + err.message);
         }
       }
 

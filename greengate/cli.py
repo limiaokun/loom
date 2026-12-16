@@ -30,6 +30,12 @@ def _serve(args: argparse.Namespace) -> int:
         host=args.host or settings.host,
         port=args.port or settings.port,
     )
+    if settings.host not in {"127.0.0.1", "localhost", "::1"} and not settings.api_token:
+        print(
+            "greengate: refusing to bind a non-loopback host without GREENGATE_API_TOKEN",
+            file=sys.stderr,
+        )
+        return 2
     app = create_app(settings, RunStore(settings.db_path))
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
     return 0
@@ -40,11 +46,12 @@ def _doctor(_args: argparse.Namespace) -> int:
     from greengate.sandbox import docker_available
 
     checks: list[dict[str, object]] = []
+    webhook_secret = (os.getenv("GREENGATE_WEBHOOK_SECRET") or "").strip()
     checks.append(
         {
             "name": "webhook_secret",
-            "ok": bool((os.getenv("GREENGATE_WEBHOOK_SECRET") or "").strip()),
-            "hint": "set GREENGATE_WEBHOOK_SECRET",
+            "ok": bool(webhook_secret) and webhook_secret.lower() not in {"change-me", "changeme"},
+            "hint": "set a non-placeholder GREENGATE_WEBHOOK_SECRET",
         }
     )
     has_token = bool(

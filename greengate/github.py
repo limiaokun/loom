@@ -144,12 +144,22 @@ class GitHubClient:
         return self._request("GET", f"/repos/{self.repository}").json()
 
     def get_workflow_jobs(self, workflow_run_id: int) -> list[dict[str, Any]]:
-        data = self._request(
-            "GET",
-            f"/repos/{self.repository}/actions/runs/{workflow_run_id}/jobs?per_page=100",
-        ).json()
-        jobs = data.get("jobs")
-        return jobs if isinstance(jobs, list) else []
+        jobs: list[dict[str, Any]] = []
+        page = 1
+        while page <= 10:
+            data = self._request(
+                "GET",
+                f"/repos/{self.repository}/actions/runs/{workflow_run_id}/jobs"
+                f"?per_page=100&page={page}",
+            ).json()
+            batch = data.get("jobs")
+            if not isinstance(batch, list) or not batch:
+                break
+            jobs.extend(batch)
+            if len(batch) < 100:
+                break
+            page += 1
+        return jobs
 
     def download_job_logs(self, job: dict[str, Any]) -> str:
         logs_url = job.get("logs_url")

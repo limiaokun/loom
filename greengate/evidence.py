@@ -16,6 +16,10 @@ _SECRET_PATTERNS = (
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"(?i)(authorization:\s*bearer\s+)[^\s]+"),
     re.compile(r"https://x-access-token:[^@]+@"),
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"(?i)(aws_secret_access_key\s*[=:]\s*)[A-Za-z0-9/+=]{40}"),
+    re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+"),
+    re.compile(r"(?i)((?:api[_-]?key|secret|token)\s*[=:]\s*)[A-Za-z0-9_\-]{16,}"),
 )
 
 

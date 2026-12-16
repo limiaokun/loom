@@ -151,14 +151,16 @@ X-GreenGate-Approval-Token: <random>
 GREENGATE_API_TOKEN=<random>
 ```
 
-启用后，`process`、`retry`、`classify`、`approve`、`reject` 需要：
+启用后，`process`、`retry`、`classify`、`approve`、`reject`、`verify-evidence`、`patch`、`evidence`
+需要：
 
 ```http
 X-GreenGate-Token: <random>
 ```
 
 Webhook 不走这个 token，仍使用 GitHub 的 HMAC 签名。控制台会在第一次操作时提示输入并保存在
-sessionStorage。
+sessionStorage。绑定非 loopback 地址时如果没有设置 `GREENGATE_API_TOKEN`，`greengate serve`
+会拒绝启动。
 
 ## 7. 成本控制
 

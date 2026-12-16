@@ -68,6 +68,7 @@ def _remote_with_files(tmp_path: Path, files: dict[str, str]) -> Path:
     _git(["init", "--bare", str(bare)], tmp_path)
     _git(["remote", "add", "origin", str(bare)], seed)
     _git(["push", "origin", "HEAD:main"], seed)
+    _git(["push", "origin", "HEAD:feature"], seed)
     return bare
 
 
@@ -75,7 +76,7 @@ def _remote(tmp_path: Path) -> Path:
     return _remote_with_files(tmp_path, {})
 
 
-def _record(store: RunStore, workflow_run_id: int = 7):
+def _record(store: RunStore, workflow_run_id: int = 7, branch: str = "main"):
     failure = parse_workflow_run(
         {
             "action": "completed",
@@ -84,7 +85,7 @@ def _record(store: RunStore, workflow_run_id: int = 7):
                 "id": workflow_run_id,
                 "name": "CI",
                 "conclusion": "failure",
-                "head_branch": "main",
+                "head_branch": branch,
                 "head_sha": "abc123",
                 "event": "push",
             },
@@ -196,7 +197,12 @@ def test_review_path_requires_approval_then_publishes(tmp_path: Path) -> None:
     assert approved.status == "pr_opened"
     assert approved.approval_status == "approved"
     assert approved.evidence["approval"] == "approved"
+    assert approved.evidence["test_status"] == "passed"
     assert fake.pr_calls and fake.pr_calls[0]["head"].startswith("greengate/ci-")
+
+    second = runner.approve(record.id, actor="bob")
+    assert second is not None
+    assert len(fake.pr_calls) == 1
 
 
 def test_forbidden_path_is_denied(tmp_path: Path) -> None:
@@ -398,3 +404,44 @@ def test_existing_open_pr_is_reused(tmp_path: Path) -> None:
     assert updated.status == "pr_opened"
     assert updated.evidence["draft_pr_url"] == "https://example.test/pr/existing"
     assert fake.pr_calls == []
+
+
+def test_test_env_strips_secrets_and_greengate_tokens():
+    from greengate.runner import _sanitized_test_env
+
+    env = {
+        "PATH": "/usr/bin",
+        "GITHUB_TOKEN": "secret",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+        "GREENGATE_API_TOKEN": "secret",
+        "DEEPSEEK_API_KEY": "allowed",
+        "NORMAL": "ok",
+    }
+    cleaned = _sanitized_test_env(env, ("DEEPSEEK_API_KEY",))
+    assert cleaned["PATH"] == "/usr/bin"
+    assert cleaned["NORMAL"] == "ok"
+    assert cleaned["DEEPSEEK_API_KEY"] == "allowed"
+    assert "GITHUB_TOKEN" not in cleaned
+    assert "AWS_SECRET_ACCESS_KEY" not in cleaned
+    assert "GREENGATE_API_TOKEN" not in cleaned
+
+
+def test_repo_config_is_ignored_on_feature_branches(tmp_path: Path) -> None:
+    remote = _remote_with_files(tmp_path, {".greengate.yml": 'test_command: "false"\n'})
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store, branch="feature")
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(store, fake, _agent_creating("hello.txt"), test_command="true")
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened", updated.evidence
+    events = store.list_events(record.id)
+    assert any(e["kind"] == "repo_config_ignored" for e in events)
+
+
+def test_claim_run_is_atomic(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    assert store.claim_run(record.id) is True
+    assert store.claim_run(record.id) is False
+    assert store.get_run(record.id).status == "processing"

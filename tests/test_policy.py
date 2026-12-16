@@ -35,3 +35,9 @@ def test_custom_repo_paths():
     assert review.verdict == "review"
     allowed = evaluate_paths(["src/app.py"], forbidden_paths=[".greengate/**"])
     assert allowed.verdict == "allow"
+
+
+def test_nested_env_and_secrets_are_denied():
+    assert evaluate_paths(["config/.env"]).verdict == "deny"
+    assert evaluate_paths(["apps/web/.env.local"]).verdict == "deny"
+    assert evaluate_paths(["apps/web/secrets/key.pem"]).verdict == "deny"

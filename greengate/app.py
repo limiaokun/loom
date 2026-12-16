@@ -30,6 +30,9 @@ from greengate.webhook import (
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB_INDEX = ROOT / "web" / "index.html"
+_FINAL_STATUSES = frozenset(
+    {"pr_opened", "approval_required", "approved", "resolved", "processing"}
+)
 
 
 @dataclass(frozen=True)
@@ -366,7 +369,8 @@ def create_app(
         return {"events": store.list_events(run_id)}
 
     @app.post("/api/runs/{run_id}/verify-evidence")
-    def verify_evidence(run_id: str) -> dict[str, Any]:
+    def verify_evidence(run_id: str, request: Request) -> dict[str, Any]:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
@@ -377,6 +381,8 @@ def create_app(
         except TypeError as exc:
             raise HTTPException(status_code=422, detail=f"evidence_invalid: {exc}") from exc
         recomputed = bundle.digest()
+        stored_digest = record.evidence_digest or record.evidence.get("evidence_digest")
+        digest_ok = bool(stored_digest) and hmac.compare_digest(str(stored_digest), recomputed)
         patch_text = store.get_patch(run_id) or ""
         patch_ok = True
         if bundle.patch_sha256:
@@ -384,9 +390,10 @@ def create_app(
 
             patch_ok = hashlib.sha256(patch_text.encode()).hexdigest() == bundle.patch_sha256
         return {
-            "ok": patch_ok,
+            "ok": digest_ok and patch_ok,
             "evidence_digest": recomputed,
-            "stored_digest": record.evidence.get("evidence_digest"),
+            "stored_digest": stored_digest,
+            "digest_matches": digest_ok,
             "patch_sha256_matches": patch_ok,
         }
 
@@ -396,9 +403,10 @@ def create_app(
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
-        if record.status in {"pr_opened", "approval_required", "approved"}:
-            raise HTTPException(status_code=409, detail="run_already_published")
-        store.set_status(run_id, "received")
+        if record.status in _FINAL_STATUSES:
+            raise HTTPException(status_code=409, detail="run_already_finalized")
+        if not store.reset_for_retry(run_id):
+            raise HTTPException(status_code=409, detail="run_not_retryable")
         store.add_event(run_id, "retry_requested", "retry requested from API")
         updated = runner.process(run_id)
         if updated is None:
@@ -424,13 +432,17 @@ def create_app(
         return {"run": _run_dict(updated)}
 
     @app.get("/api/runs/{run_id}/evidence")
-    def get_evidence(run_id: str, download: bool = False) -> JSONResponse:
+    def get_evidence(run_id: str, request: Request, download: bool = False) -> JSONResponse:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
         if not record.evidence:
             raise HTTPException(status_code=409, detail="evidence_missing")
-        bundle = EvidenceBundle(**record.evidence)
+        try:
+            bundle = EvidenceBundle(**record.evidence)
+        except TypeError as exc:
+            raise HTTPException(status_code=422, detail=f"evidence_invalid: {exc}") from exc
         payload = dict(record.evidence)
         payload["evidence_digest"] = bundle.digest()
         headers = (
@@ -441,7 +453,8 @@ def create_app(
         return JSONResponse(payload, headers=headers)
 
     @app.get("/api/runs/{run_id}/patch")
-    def get_patch(run_id: str) -> JSONResponse:
+    def get_patch(run_id: str, request: Request) -> JSONResponse:
+        _check_api_token(request)
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
@@ -502,6 +515,8 @@ def create_app(
         record = store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
+        if record.status in _FINAL_STATUSES:
+            raise HTTPException(status_code=409, detail="run_already_finalized")
         assessment = classify_failure(payload.logs, job_name=payload.job_name)
         failure_payload = store.get_payload(run_id) or {}
         # Reconstruct enough of the original failure to build evidence.

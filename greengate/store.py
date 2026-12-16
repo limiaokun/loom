@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from greengate.models import FailureAssessment, WorkflowFailure
+from greengate.models import EvidenceBundle, FailureAssessment, WorkflowFailure
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS runs (
   auto_fixable INTEGER NOT NULL DEFAULT 0,
   rerun_first INTEGER NOT NULL DEFAULT 0,
   evidence_json TEXT,
+  evidence_digest TEXT,
   payload_json TEXT,
   patch_text TEXT,
   approval_status TEXT NOT NULL DEFAULT 'not_required',
@@ -55,6 +56,15 @@ def _now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _digest(evidence: dict[str, Any] | None) -> str | None:
+    if not evidence:
+        return None
+    try:
+        return EvidenceBundle(**evidence).digest()
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(frozen=True)
 class RunRecord:
     id: str
@@ -78,6 +88,7 @@ class RunRecord:
     approved_at: str | None = None
     has_patch: bool = False
     run_attempt: int = 1
+    evidence_digest: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,6 +105,7 @@ class RunStore:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
             for name, ddl in (
                 ("patch_text", "TEXT"),
+                ("evidence_digest", "TEXT"),
                 ("approval_status", "TEXT NOT NULL DEFAULT 'not_required'"),
                 ("approval_note", "TEXT"),
                 ("approved_by", "TEXT"),
@@ -133,7 +145,9 @@ class RunStore:
                 ):
                     conn.execute(
                         "UPDATE runs SET conclusion=?, run_attempt=?, status='received', "
-                        "payload_json=?, updated_at=? WHERE id=?",
+                        "payload_json=?, evidence_json=NULL, evidence_digest=NULL, "
+                        "patch_text=NULL, approval_status='not_required', approval_note=NULL, "
+                        "approved_by=NULL, approved_at=NULL, updated_at=? WHERE id=?",
                         (
                             failure.conclusion,
                             failure.run_attempt,
@@ -188,13 +202,15 @@ class RunStore:
         with self._connect() as conn:
             cur = conn.execute(
                 "UPDATE runs SET status=?, failure_class=?, auto_fixable=?, rerun_first=?, "
-                "evidence_json=COALESCE(?, evidence_json), updated_at=? WHERE id=?",
+                "evidence_json=COALESCE(?, evidence_json), "
+                "evidence_digest=COALESCE(?, evidence_digest), updated_at=? WHERE id=?",
                 (
                     status,
                     assessment.failure_class.value,
                     int(assessment.auto_fixable),
                     int(assessment.rerun_first),
                     json.dumps(evidence, ensure_ascii=False) if evidence else None,
+                    _digest(evidence),
                     now,
                     run_id,
                 ),
@@ -204,6 +220,41 @@ class RunStore:
                 return None
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._from_row(row)
+
+    def claim_run(self, run_id: str) -> bool:
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE runs SET status='processing', updated_at=? WHERE id=? "
+                "AND status NOT IN ('processing', 'pr_opened', 'approval_required', "
+                "'approved', 'resolved')",
+                (now, run_id),
+            )
+            conn.commit()
+            return cur.rowcount == 1
+
+    def reset_for_retry(self, run_id: str) -> bool:
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE runs SET status='received', updated_at=? WHERE id=? "
+                "AND status NOT IN ('processing', 'pr_opened', 'approval_required', "
+                "'approved', 'resolved')",
+                (now, run_id),
+            )
+            conn.commit()
+            return cur.rowcount == 1
+
+    def claim_approval(self, run_id: str) -> bool:
+        now = _now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE runs SET approval_status='publishing', updated_at=? "
+                "WHERE id=? AND approval_status='pending'",
+                (now, run_id),
+            )
+            conn.commit()
+            return cur.rowcount == 1
 
     def set_patch(self, run_id: str, patch_text: str) -> None:
         now = _now()
@@ -417,4 +468,5 @@ class RunStore:
             approved_at=row["approved_at"],
             has_patch=bool(row["patch_text"]),
             run_attempt=int(row["run_attempt"] or 1),
+            evidence_digest=row["evidence_digest"],
         )

@@ -74,9 +74,11 @@ def evaluate_paths(
         while path.startswith("./"):
             path = path[2:]
         path = path.lstrip("/")
+        name = path.rsplit("/", 1)[-1]
         forbidden = (
-            path in _FORBIDDEN_NAMES
-            or path.startswith(".env.")
+            name in _FORBIDDEN_NAMES
+            or name.startswith(".env.")
+            or "/secrets/" in f"/{path}/"
             or any(path.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES)
             or any(_matches(path, pattern) for pattern in forbidden_paths)
         )
@@ -85,7 +87,6 @@ def evaluate_paths(
             reasons.append(f"forbidden path: {path}")
             verdict = "deny"
             continue
-        name = path.rsplit("/", 1)[-1]
         review = (
             name in _REVIEW_BASENAMES
             or any(f"/{segment.strip('/')}/" in f"/{path}" for segment in _REVIEW_SEGMENTS)
