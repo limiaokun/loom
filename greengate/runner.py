@@ -691,6 +691,8 @@ class Runner:
             f"- Agent: `{evidence.agent_backend}` / `{evidence.agent_model}`\n"
             f"- Sandbox: `{evidence.sandbox_mode}`\n"
             f"- Patch sha256: `{evidence.patch_sha256}`\n"
+            f"- Tokens: `{(evidence.metadata or {}).get('tokens_used', 0)}`\n"
+            f"- Duration: `{evidence.duration_ms} ms`\n"
             f"- Evidence digest: `{evidence.digest()}`\n\n"
             "This PR is a Draft. GreenGate never merges automatically; a human must review.\n"
         )

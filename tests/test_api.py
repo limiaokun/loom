@@ -202,3 +202,18 @@ def test_approval_token_required(tmp_path: Path) -> None:
         headers={"X-GreenGate-Approval-Token": "s3cret"},
     )
     assert allowed.status_code == 200
+
+
+def test_evidence_export(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    response = client.post(
+        f"/api/runs/{run['id']}/classify",
+        json={"logs": "FAILED tests/test_api.py - AssertionError"},
+    )
+    assert response.status_code == 200
+    export = client.get(f"/api/runs/{run['id']}/evidence?download=1")
+    assert export.status_code == 200
+    assert "attachment" in export.headers["content-disposition"]
+    assert export.json()["evidence_digest"]

@@ -588,7 +588,8 @@
           actions.push(`<button class="btn green" onclick="approvalAction('approve')">批准并开 Draft PR</button>`);
           actions.push(`<button class="btn danger" onclick="approvalAction('reject')">拒绝</button>`);
         }
-        if (r.status === 'pr_opened' || r.approval_status === 'approved') {
+        if (r.evidence) {
+          actions.push(`<a class="btn" href="/api/runs/${encodeURIComponent(r.id)}/evidence?download=1" target="_blank" rel="noreferrer">下载证据</a>`);
           actions.push(`<button class="btn" onclick="verifyEvidence()">校验证据</button>`);
         }
         if (!['pr_opened', 'approval_required', 'approved'].includes(r.status)) {
@@ -682,6 +683,9 @@
                     <div class="side-row"><span class="k">先重跑</span><span class="v">${r.rerun_first ? '是' : '否'}</span></div>
                     <div class="side-row"><span class="k">有补丁</span><span class="v">${r.has_patch ? '是' : '否'}</span></div>
                     <div class="side-row"><span class="k">创建时间</span><span class="v">${fmtTime(r.created_at)}</span></div>
+                    <div class="side-row"><span class="k">审批人</span><span class="v">${esc(r.approved_by || '—')}</span></div>
+                    <div class="side-row"><span class="k">审批时间</span><span class="v">${fmtTime(r.approved_at)}</span></div>
+                    <div class="side-row"><span class="k">审批备注</span><span class="v">${esc(r.approval_note || '—')}</span></div>
                   </div>
                 </div>
               </div>

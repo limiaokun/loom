@@ -316,6 +316,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="not_found")
         return {"run": _run_dict(updated)}
 
+    @app.get("/api/runs/{run_id}/evidence")
+    def get_evidence(run_id: str, download: bool = False) -> JSONResponse:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        if not record.evidence:
+            raise HTTPException(status_code=409, detail="evidence_missing")
+        bundle = EvidenceBundle(**record.evidence)
+        payload = dict(record.evidence)
+        payload["evidence_digest"] = bundle.digest()
+        headers = (
+            {"Content-Disposition": f'attachment; filename="greengate-{run_id}.json"'}
+            if download
+            else None
+        )
+        return JSONResponse(payload, headers=headers)
+
     @app.get("/api/runs/{run_id}/patch")
     def get_patch(run_id: str) -> JSONResponse:
         record = store.get_run(run_id)
