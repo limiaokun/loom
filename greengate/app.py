@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from greengate import __version__
@@ -134,7 +134,35 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "version": __version__}
+        try:
+            store.list_runs(limit=1)
+            db_ok = True
+        except Exception:  # noqa: BLE001
+            db_ok = False
+        return {"ok": db_ok, "version": __version__, "db": db_ok}
+
+    @app.get("/metrics")
+    def metrics() -> PlainTextResponse:
+        runs = store.list_runs(limit=200)
+        status_counts: dict[str, int] = {}
+        class_counts: dict[str, int] = {}
+        for record in runs:
+            status_counts[record.status] = status_counts.get(record.status, 0) + 1
+            class_counts[record.failure_class] = class_counts.get(record.failure_class, 0) + 1
+        lines = [f"greengate_runs_total {len(runs)}"]
+        lines += [
+            f'greengate_runs{{status="{status}"}} {count}'
+            for status, count in sorted(status_counts.items())
+        ]
+        lines += [
+            f'greengate_failure_class{{class="{failure}"}} {count}'
+            for failure, count in sorted(class_counts.items())
+        ]
+        lines.append(
+            "greengate_approvals_pending "
+            f"{sum(1 for record in runs if record.approval_status == 'pending')}"
+        )
+        return PlainTextResponse("\n".join(lines) + "\n")
 
     @app.get("/")
     def index() -> Any:

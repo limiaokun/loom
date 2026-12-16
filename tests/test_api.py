@@ -231,3 +231,16 @@ def test_api_token_protects_mutations(tmp_path: Path) -> None:
         headers={"X-GreenGate-Token": "api-secret"},
     )
     assert allowed.status_code == 200
+
+
+def test_health_and_metrics(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    client.post("/webhook/github", content=body, headers=headers)
+    health = client.get("/health").json()
+    assert health["ok"] is True and health["db"] is True
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    assert "greengate_runs_total 1" in metrics.text
+    assert 'greengate_runs{status="received"} 1' in metrics.text
+    assert "greengate_approvals_pending 0" in metrics.text

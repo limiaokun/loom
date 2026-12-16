@@ -92,6 +92,8 @@ uv run ruff check .
 | POST | `/api/runs/{id}/verify-evidence` | 校验证据包与 patch sha256 |
 | POST | `/api/runs/{id}/retry` | 重新处理运行 |
 | GET | `/api/status` | 配置、分布、Docker 状态 |
+| GET | `/health` | 进程与数据库健康检查 |
+| GET | `/metrics` | Prometheus 文本指标 |
 
 ## 设计文档
 
