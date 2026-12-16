@@ -17,6 +17,7 @@ class FakeGitHub:
     reruns: int = 0
     pr_calls: list = field(default_factory=list)
     check_calls: list = field(default_factory=list)
+    existing_pr: dict | None = None
 
     @property
     def clone_url(self) -> str:
@@ -33,6 +34,9 @@ class FakeGitHub:
 
     def get_repo(self):
         return {"default_branch": "main"}
+
+    def find_open_pull_request(self, **kwargs):
+        return self.existing_pr
 
     def create_draft_pull_request(self, **kwargs):
         self.pr_calls.append(kwargs)
@@ -321,3 +325,76 @@ def test_repo_config_cannot_downgrade_sandbox(tmp_path: Path) -> None:
     updated = runner.process(record.id)
     assert updated is not None
     assert updated.status == "sandbox_unavailable"
+
+
+def test_evidence_records_cost(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+
+    def _agent(config, *, repo_dir, prompt):
+        outcome = _agent_creating("hello.txt")(config, repo_dir=repo_dir, prompt=prompt)
+        return AgentOutcome(
+            backend=outcome.backend,
+            model=outcome.model,
+            command_display=outcome.command_display,
+            exit_code=0,
+            timed_out=False,
+            output=outcome.output,
+            patch=outcome.patch,
+            changed_files=outcome.changed_files,
+            duration_ms=outcome.duration_ms,
+            metadata={"tokens_used": 9000},
+        )
+
+    runner = _runner(store, fake, _agent, cost_per_1k_tokens=1.0, max_cost_usd=20.0)
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened"
+    assert updated.evidence["cost_usd"] == 9.0
+
+
+def test_cost_budget_blocks_publish(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+
+    def _agent(config, *, repo_dir, prompt):
+        outcome = _agent_creating("hello.txt")(config, repo_dir=repo_dir, prompt=prompt)
+        return AgentOutcome(
+            backend=outcome.backend,
+            model=outcome.model,
+            command_display=outcome.command_display,
+            exit_code=0,
+            timed_out=False,
+            output=outcome.output,
+            patch=outcome.patch,
+            changed_files=outcome.changed_files,
+            duration_ms=outcome.duration_ms,
+            metadata={"tokens_used": 9000},
+        )
+
+    runner = _runner(store, fake, _agent, cost_per_1k_tokens=1.0, max_cost_usd=1.0)
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "budget_exceeded"
+    assert "cost budget" in updated.evidence["metadata"]["error"]
+    assert fake.pr_calls == []
+
+
+def test_existing_open_pr_is_reused(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(
+        clone_url_path=remote,
+        existing_pr={"html_url": "https://example.test/pr/existing"},
+    )
+    runner = _runner(store, fake, _agent_creating("hello.txt"))
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened"
+    assert updated.evidence["draft_pr_url"] == "https://example.test/pr/existing"
+    assert fake.pr_calls == []

@@ -16,6 +16,13 @@ import httpx
 from github import Auth, GithubIntegration
 
 API = "https://api.github.com"
+WEB = "https://github.com"
+
+
+def _web_from_api(api: str) -> str:
+    if "api.github.com" in api:
+        return WEB
+    return api.removesuffix("/api/v3").rstrip("/")
 
 
 @dataclass(frozen=True)
@@ -77,15 +84,18 @@ class GitHubClient:
         repository: str,
         http: httpx.Client | None = None,
         api: str = API,
+        web: str | None = None,
     ) -> None:
         self.token = token
         self.repository = repository
         self.api = api.rstrip("/")
+        self.web = (web or _web_from_api(self.api)).rstrip("/")
         self._http = http or httpx.Client(timeout=60, follow_redirects=True)
 
     @property
     def clone_url(self) -> str:
-        return f"https://x-access-token:{self.token}@github.com/{self.repository}.git"
+        host = self.web.split("://", 1)[-1].rstrip("/")
+        return f"https://x-access-token:{self.token}@{host}/{self.repository}.git"
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -152,6 +162,19 @@ class GitHubClient:
             body["details_url"] = details_url
         return self._request("POST", f"/repos/{self.repository}/check-runs", json=body).json()
 
+    def find_open_pull_request(self, *, head: str, base: str) -> dict[str, Any] | None:
+        owner = self.repository.split("/", 1)[0]
+        response = self._request(
+            "GET",
+            f"/repos/{self.repository}/pulls",
+            params={"state": "open", "head": f"{owner}:{head}", "base": base},
+        )
+        pulls = response.json()
+        if isinstance(pulls, list) and pulls:
+            first = pulls[0]
+            return first if isinstance(first, dict) else None
+        return None
+
     def create_draft_pull_request(
         self,
         *,
@@ -173,6 +196,9 @@ def client_for_repository(
     env: dict[str, str] | None = None,
     http_factory: Callable[[], httpx.Client] | None = None,
 ) -> GitHubClient:
+    source = os.environ if env is None else env
     token = token_for_repository(repository, env)
     http = http_factory() if http_factory else None
-    return GitHubClient(token, repository=repository, http=http)
+    api = (source.get("GREENGATE_GITHUB_API_URL") or source.get("GITHUB_API_URL") or API).strip()
+    web = (source.get("GREENGATE_GITHUB_WEB_URL") or "").strip() or None
+    return GitHubClient(token, repository=repository, http=http, api=api, web=web)

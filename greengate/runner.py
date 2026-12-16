@@ -46,6 +46,8 @@ class RunSettings:
     rerun_flaky: bool = True
     max_run_attempt: int = 2
     max_tokens: int = 0
+    cost_per_1k_tokens: float = 0.0
+    max_cost_usd: float = 0.0
 
 
 def _failure_class(value: str) -> FailureClass:
@@ -410,6 +412,7 @@ class Runner:
                 duration_ms=outcome.duration_ms,
             )
             tokens_used = int(outcome.metadata.get("tokens_used") or 0)
+            estimated_cost = round((tokens_used / 1000.0) * self.settings.cost_per_1k_tokens, 6)
             if effective_max_tokens > 0 and tokens_used > effective_max_tokens:
                 evidence = self._evidence(
                     record,
@@ -425,6 +428,34 @@ class Runner:
                     record.id,
                     "budget_exceeded",
                     f"{tokens_used} tokens > budget {effective_max_tokens}",
+                )
+                return (
+                    self.store.update_assessment(
+                        record.id,
+                        assessment,
+                        evidence=evidence.to_dict(),
+                        status="budget_exceeded",
+                    )
+                    or record
+                )
+            if self.settings.max_cost_usd > 0 and estimated_cost > self.settings.max_cost_usd:
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    outcome=outcome,
+                    test_status="not_run",
+                    sandbox_mode=sandbox.mode,
+                    test_command=effective_test,
+                    error=(
+                        f"cost budget exceeded: ${estimated_cost:.4f} > "
+                        f"${self.settings.max_cost_usd:.4f}"
+                    ),
+                )
+                self._event(
+                    record.id,
+                    "budget_exceeded",
+                    f"${estimated_cost:.4f} > cost budget ${self.settings.max_cost_usd:.4f}",
                 )
                 return (
                     self.store.update_assessment(
@@ -682,12 +713,26 @@ class Runner:
             )
             _git(["push", "origin", head_branch], repo_dir, env=env_git)
             base = record.branch or str(client.get_repo().get("default_branch") or "main")
-            pr = client.create_draft_pull_request(
-                head=head_branch,
-                base=base,
-                title=f"GreenGate: repair CI failure #{record.workflow_run_id}",
-                body=self._pr_body(evidence, assessment),
-            )
+            pr = None
+            lookup = getattr(client, "find_open_pull_request", None)
+            if callable(lookup):
+                try:
+                    pr = lookup(head=head_branch, base=base)
+                except Exception as exc:  # noqa: BLE001
+                    self._event(
+                        record.id,
+                        "pr_lookup_failed",
+                        f"could not look up existing PR: {type(exc).__name__}: {exc}",
+                    )
+            if pr is not None:
+                self._event(record.id, "pr_reused", f"reusing open PR {pr.get('html_url')}")
+            else:
+                pr = client.create_draft_pull_request(
+                    head=head_branch,
+                    base=base,
+                    title=f"GreenGate: repair CI failure #{record.workflow_run_id}",
+                    body=self._pr_body(evidence, assessment),
+                )
             pr_url = str(pr.get("html_url") or "")
             client.create_check_run(
                 head_sha=record.sha or "",
@@ -742,6 +787,7 @@ class Runner:
         test_output: str = "",
         sandbox_mode: str = "local",
         test_command: str | None = None,
+        cost_usd: float | None = None,
         error: str | None = None,
     ):
         effective = assessment or FailureAssessment(
@@ -756,10 +802,17 @@ class Runner:
             patch.encode() if patch is not None else (outcome.patch.encode() if outcome else b"")
         )
         evidence_metadata: dict[str, Any] = {}
+        tokens_used = 0
         if outcome is not None:
-            evidence_metadata["tokens_used"] = int(outcome.metadata.get("tokens_used") or 0)
+            tokens_used = int(outcome.metadata.get("tokens_used") or 0)
+            evidence_metadata["tokens_used"] = tokens_used
         if error:
             evidence_metadata["error"] = error
+        calculated_cost = (
+            cost_usd
+            if cost_usd is not None
+            else round((tokens_used / 1000.0) * self.settings.cost_per_1k_tokens, 6)
+        )
         evidence = build_evidence(
             _failure_from_record(record),
             effective,
@@ -775,6 +828,7 @@ class Runner:
             or None,
             test_status=test_status,
             test_output=test_output,
+            cost_usd=calculated_cost,
             duration_ms=outcome.duration_ms if outcome else 0,
             metadata=evidence_metadata,
         )

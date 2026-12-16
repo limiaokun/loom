@@ -565,6 +565,7 @@
           ['Docker 沙箱', s.docker_available, s.docker_available ? '可用' : (cfg.sandbox_policy === 'required' ? '不可用（required 策略会 fail-closed）' : '不可用（当前策略为 ' + esc(cfg.sandbox_policy || '—') + '）')],
           ['测试命令', !!cfg.test_command, cfg.test_command || '未配置'],
           ['Token 预算', !cfg.max_tokens || cfg.max_tokens > 0, cfg.max_tokens ? cfg.max_tokens.toLocaleString() + ' / run' : '不限制'],
+          ['成本预算', !cfg.max_cost_usd || cfg.max_cost_usd > 0, cfg.max_cost_usd ? '$' + Number(cfg.max_cost_usd).toFixed(4) + ' / run' : '不限制'],
           ['审批令牌', !cfg.approval_token_required, cfg.approval_token_required ? '已启用（审批需要 X-GreenGate-Approval-Token）' : '未启用'],
           ['API Token', !cfg.api_token_required, cfg.api_token_required ? '已启用（操作接口需要 X-GreenGate-Token）' : '未启用'],
           ['自动处理', cfg.auto_process, cfg.auto_process ? '开启' : '关闭'],
@@ -662,6 +663,7 @@
                     <div class="kv"><div class="k">审批</div><div class="v">${esc(r.approval_status || 'not_required')}</div></div>
                     <div class="kv"><div class="k">Tokens</div><div class="v">${esc((ev.metadata || {}).tokens_used ?? '—')}</div></div>
                     <div class="kv"><div class="k">耗时</div><div class="v">${ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) + 's' : '—'}</div></div>
+                    <div class="kv"><div class="k">成本</div><div class="v">${ev.cost_usd ? '$' + Number(ev.cost_usd).toFixed(4) : '—'}</div></div>
                     <div class="kv"><div class="k">Draft PR</div><div class="v">${ev.draft_pr_url ? `<a href="${esc(ev.draft_pr_url)}" target="_blank" rel="noreferrer" style="color:var(--blue)">${esc(ev.draft_pr_url)}</a>` : '—'}</div></div>
                   </div>
                   <details style="padding:0 14px 12px">

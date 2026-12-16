@@ -164,9 +164,21 @@ sessionStorage。
 
 ```env
 GREENGATE_MAX_TOKENS=200000
+GREENGATE_COST_PER_1K_TOKENS=0.002
+GREENGATE_MAX_COST_USD=1.00
 ```
 
-Agent 输出中的 token 用量会被解析并写入 Evidence。超过预算时运行会停在 `budget_exceeded`，不会跑测试、不会推分支、不会开 PR。
+Agent 输出中的 token 用量会被解析并写入 Evidence；配置单价后可估算美元成本。超过 token 或成本预算时运行会停在 `budget_exceeded`，不会跑测试、不会推分支、不会开 PR。
+
+## 9. GitHub Enterprise
+
+```env
+GREENGATE_GITHUB_API_URL=https://ghes.example.com/api/v3
+GREENGATE_GITHUB_WEB_URL=https://ghes.example.com
+```
+
+`GREENGATE_GITHUB_WEB_URL` 只用于克隆地址；API 地址用于 REST 调用。GitHub Enterprise 建议使用
+`GREENGATE_GITHUB_TOKEN` 或已确认兼容的 App 凭证。
 
 ## 8. 仓库白名单
 
@@ -178,7 +190,7 @@ GREENGATE_ALLOWED_REPOSITORIES=acme/api,acme/worker
 
 不在白名单内的仓库会返回 `202 ignored: repository_not_allowed`，不会落库、不会执行 Agent。
 
-## 9. 验证
+## 10. 验证
 
 ```bash
 uv run pytest
@@ -188,7 +200,7 @@ uv run greengate doctor --json
 
 `doctor` 会检查 webhook secret、GitHub 凭证、Agent 可执行文件、Docker、测试命令。
 
-## 10. 已知边界
+## 11. 已知边界
 
 - GreenGate 不会自动 merge；所有 PR 都是 Draft。
 - 高风险路径需要人工审批。

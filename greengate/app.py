@@ -50,6 +50,8 @@ class Settings:
     sandbox_network: str = "none"
     rerun_flaky: bool = True
     max_tokens: int = 0
+    cost_per_1k_tokens: float = 0.0
+    max_cost_usd: float = 0.0
     approval_token: str = ""
     api_token: str = ""
     allowed_repositories: tuple[str, ...] = ()
@@ -81,6 +83,8 @@ class Settings:
             rerun_flaky=os.getenv("GREENGATE_RERUN_FLAKY", "1").lower()
             not in {"0", "false", "no", "off"},
             max_tokens=int(os.getenv("GREENGATE_MAX_TOKENS", "0") or "0"),
+            cost_per_1k_tokens=float(os.getenv("GREENGATE_COST_PER_1K_TOKENS", "0") or "0"),
+            max_cost_usd=float(os.getenv("GREENGATE_MAX_COST_USD", "0") or "0"),
             approval_token=os.getenv("GREENGATE_APPROVAL_TOKEN", ""),
             api_token=os.getenv("GREENGATE_API_TOKEN", ""),
             allowed_repositories=tuple(
@@ -144,6 +148,8 @@ def create_app(
             sandbox_network=settings.sandbox_network,
             rerun_flaky=settings.rerun_flaky,
             max_tokens=settings.max_tokens,
+            cost_per_1k_tokens=settings.cost_per_1k_tokens,
+            max_cost_usd=settings.max_cost_usd,
         ),
     )
 
@@ -297,6 +303,8 @@ def create_app(
                 "auto_process": settings.auto_process,
                 "dry_run": settings.dry_run,
                 "max_tokens": settings.max_tokens,
+                "cost_per_1k_tokens": settings.cost_per_1k_tokens,
+                "max_cost_usd": settings.max_cost_usd,
                 "approval_token_required": bool(settings.approval_token),
                 "api_token_required": bool(settings.api_token),
                 "allowed_repositories": list(settings.allowed_repositories),

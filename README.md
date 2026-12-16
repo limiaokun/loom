@@ -29,6 +29,9 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算和路径策略
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
+- 成本统计：`GREENGATE_COST_PER_1K_TOKENS` 估算美元成本，`GREENGATE_MAX_COST_USD` 控预算
+- Draft PR 幂等：已有同 head/base 的 open PR 直接复用，不重复创建
+- GitHub Enterprise：支持 `GREENGATE_GITHUB_API_URL` / `GREENGATE_GITHUB_WEB_URL`
 - 重跑闭环：workflow 重跑成功后把运行标记为 `resolved`
 - 审批令牌：可用 `GREENGATE_APPROVAL_TOKEN` 保护 approve/reject API
 - Evidence Bundle（失败签名、patch sha256、测试摘要、策略结论、成本/耗时）

@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import httpx
+
+from greengate.github import GitHubClient, client_for_repository
+
+
+def test_ghes_clone_url_uses_web_host():
+    client = GitHubClient(
+        "token",
+        repository="acme/demo",
+        api="https://ghes.example.com/api/v3",
+    )
+    assert client.api == "https://ghes.example.com/api/v3"
+    assert client.clone_url == "https://x-access-token:token@ghes.example.com/acme/demo.git"
+
+
+def test_find_open_pull_request_uses_head_filter():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        return httpx.Response(200, json=[{"html_url": "https://example.test/pr/1"}])
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = GitHubClient("token", repository="acme/demo", http=http)
+    pr = client.find_open_pull_request(head="greengate/ci-1", base="main")
+    assert pr == {"html_url": "https://example.test/pr/1"}
+    assert (
+        "head=acme%3Agreengate%2Fci-1" in seen["url"] or "head=acme:greengate/ci-1" in seen["url"]
+    )
+
+
+def test_client_for_repository_reads_enterprise_env(monkeypatch):
+    monkeypatch.setenv("GREENGATE_GITHUB_TOKEN", "token")
+    monkeypatch.setenv("GREENGATE_GITHUB_API_URL", "https://ghes.example.com/api/v3")
+    monkeypatch.setenv("GREENGATE_GITHUB_WEB_URL", "https://ghes.example.com")
+    client = client_for_repository("acme/demo")
+    assert client.api == "https://ghes.example.com/api/v3"
+    assert "ghes.example.com/acme/demo.git" in client.clone_url
