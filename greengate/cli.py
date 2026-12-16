@@ -96,6 +96,115 @@ def _doctor(_args: argparse.Namespace) -> int:
     return 0 if ok else 2
 
 
+def _demo(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from greengate.classify import classify_failure
+    from greengate.evidence import build_evidence
+    from greengate.models import WorkflowFailure
+    from greengate.store import RunStore
+
+    db = Path(args.db or ".greengate/demo.sqlite3")
+    store = RunStore(db)
+    now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    samples = [
+        (
+            "tests",
+            "FAILED tests/test_checkout.py::test_payment - AssertionError: expected 200, got 500",
+            "pr_opened",
+            "https://github.com/acme/demo/pull/42",
+            "allow",
+        ),
+        (
+            "lint",
+            "ruff check .\nE501 Line too long (101 > 100)\nFound 1 error.",
+            "approval_required",
+            None,
+            "review",
+        ),
+        (
+            "deps",
+            "npm ERR! code ERESOLVE\nERESOLVE unable to resolve dependency tree",
+            "rerun_requested",
+            None,
+            "pending",
+        ),
+        (
+            "build",
+            "ModuleNotFoundError: No module named 'pandas'",
+            "budget_exceeded",
+            None,
+            "pending",
+        ),
+    ]
+    for index, (job, logs, status, pr_url, policy) in enumerate(samples, start=1):
+        failure = WorkflowFailure(
+            repository="acme/demo",
+            workflow_name="CI",
+            workflow_run_id=9000 + index,
+            run_url=f"https://github.com/acme/demo/actions/runs/{9000 + index}",
+            branch="main",
+            sha="0123456789abcdef0123456789abcdef01234567",
+            conclusion="failure",
+            event="push",
+            actor="alice",
+            received_at=now,
+        )
+        assessment = classify_failure(logs, conclusion="failure", job_name=job)
+        record = store.create_run(failure, assessment=assessment)
+        if policy == "review":
+            patch_text = (
+                "diff --git a/Dockerfile b/Dockerfile\n"
+                "new file mode 100644\n--- /dev/null\n+++ b/Dockerfile\n"
+                "@@ -0,0 +1 @@\n+FROM scratch\n"
+            )
+            changed_files = ["Dockerfile"]
+        elif policy != "pending":
+            patch_text = (
+                "diff --git a/hello.txt b/hello.txt\n"
+                "new file mode 100644\n--- /dev/null\n+++ b/hello.txt\n"
+                "@@ -0,0 +1 @@\n+hello\n"
+            )
+            changed_files = ["hello.txt"]
+        else:
+            patch_text = ""
+            changed_files = []
+        evidence = build_evidence(
+            failure,
+            assessment,
+            log_text=logs,
+            agent_backend="codex",
+            agent_model="auto",
+            sandbox_mode="local" if args.local else "docker",
+            patch=patch_text.encode(),
+            changed_files=changed_files,
+            test_command="uv run pytest -q",
+            test_status="passed" if policy != "pending" else "not_run",
+            policy_verdict=policy,
+            approval="pending" if status == "approval_required" else "not_required",
+            duration_ms=12400,
+            draft_pr_url=pr_url,
+            metadata={"tokens_used": 8123} if policy != "pending" else {},
+        )
+        store.update_assessment(record.id, assessment, evidence=evidence.to_dict(), status=status)
+        store.add_event(record.id, "received", f"{failure.workflow_name} failed on main")
+        store.add_event(
+            record.id, "classified", f"{assessment.failure_class.value}: {assessment.summary}"
+        )
+        store.add_event(
+            record.id, "agent_finished", "codex completed", detail={"tokens_used": 8123}
+        )
+        if status == "approval_required":
+            store.set_patch(record.id, patch_text)
+            store.set_approval(record.id, approval_status="pending")
+            store.add_event(record.id, "approval_required", "high-risk path requires approval")
+        if pr_url:
+            store.add_event(record.id, "pr_opened", f"Draft PR created: {pr_url}")
+    print(f"demo database: {db}")
+    print(f"run: uv run greengate serve --db {db} --port {args.port}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -111,6 +220,12 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="check GreenGate configuration and dependencies")
     doctor.add_argument("--json", dest="json_output", action="store_true")
     doctor.set_defaults(func=_doctor)
+
+    demo = sub.add_parser("demo", help="seed a demo database for the dashboard")
+    demo.add_argument("--db", default=None)
+    demo.add_argument("--port", type=int, default=8790)
+    demo.add_argument("--local", action="store_true", help="label evidence as local sandbox")
+    demo.set_defaults(func=_demo)
 
     return parser
 

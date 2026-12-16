@@ -3,29 +3,15 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import hmac
 import json
 import os
+import time
 
 import httpx
 
-URL = os.getenv("GREENGATE_URL", "http://127.0.0.1:8790")
-SECRET = os.getenv("GREENGATE_WEBHOOK_SECRET", "change-me")
-PAYLOAD = {
-    "action": "completed",
-    "repository": {"full_name": "acme/demo"},
-    "workflow_run": {
-        "id": 1001,
-        "name": "CI",
-        "conclusion": "failure",
-        "html_url": "https://github.com/acme/demo/actions/runs/1001",
-        "head_branch": "main",
-        "head_sha": "0123456789abcdef0123456789abcdef01234567",
-        "event": "push",
-        "actor": {"login": "alice"},
-    },
-}
 LOGS = """\
 FAILED tests/test_checkout.py::test_payment - AssertionError: expected 200, got 500
 tests/test_checkout.py:42: AssertionError
@@ -34,30 +20,65 @@ FAILED tests/test_checkout.py::test_payment - AssertionError
 """
 
 
-def sign(body: bytes) -> str:
-    return "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+def sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def build_payload(run_id: int, mode: str) -> dict:
+    return {
+        "action": "completed",
+        "repository": {"full_name": "acme/demo"},
+        "workflow_run": {
+            "id": run_id,
+            "name": "CI",
+            "conclusion": "success" if mode == "success" else "failure",
+            "html_url": f"https://github.com/acme/demo/actions/runs/{run_id}",
+            "head_branch": "main",
+            "head_sha": "0123456789abcdef0123456789abcdef01234567",
+            "event": "push",
+            "actor": {"login": "alice"},
+            "run_attempt": 1 if mode == "failure" else 2,
+        },
+    }
 
 
 def main() -> int:
-    body = json.dumps(PAYLOAD).encode()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default=os.getenv("GREENGATE_URL", "http://127.0.0.1:8790"))
+    parser.add_argument("--secret", default=os.getenv("GREENGATE_WEBHOOK_SECRET", "change-me"))
+    parser.add_argument("--run-id", type=int, default=None)
+    parser.add_argument("--mode", choices=["failure", "success"], default="failure")
+    parser.add_argument("--process", action="store_true", help="also call /process")
+    parser.add_argument("--classify", action="store_true", help="also call /classify")
+    args = parser.parse_args()
+
+    run_id = args.run_id or int(time.time())
+    body = json.dumps(build_payload(run_id, args.mode)).encode()
     headers = {
         "Content-Type": "application/json",
         "X-GitHub-Event": "workflow_run",
-        "X-GitHub-Delivery": "test-delivery-1",
-        "X-Hub-Signature-256": sign(body),
+        "X-GitHub-Delivery": f"test-{run_id}",
+        "X-Hub-Signature-256": sign(args.secret, body),
     }
-    with httpx.Client(timeout=20) as client:
-        response = client.post(f"{URL}/webhook/github", content=body, headers=headers)
-        print(response.status_code, response.text)
-        if response.status_code != 202:
+    with httpx.Client(timeout=60) as client:
+        response = client.post(f"{args.url}/webhook/github", content=body, headers=headers)
+        print(response.status_code, response.text[:1200])
+        if response.status_code != 202 or args.mode == "success":
+            return 0 if response.status_code == 202 else 1
+        run = response.json().get("run")
+        if not run:
             return 1
-        run = response.json()["run"]
-        classified = client.post(
-            f"{URL}/api/runs/{run['id']}/classify",
-            json={"logs": LOGS, "job_name": "test"},
-        )
-        print(classified.status_code, classified.text[:1200])
-        return 0 if classified.status_code == 200 else 1
+        if args.classify:
+            classified = client.post(
+                f"{args.url}/api/runs/{run['id']}/classify",
+                json={"logs": LOGS, "job_name": "test"},
+            )
+            print("classify:", classified.status_code, classified.text[:800])
+        if args.process:
+            processed = client.post(f"{args.url}/api/runs/{run['id']}/process")
+            print("process:", processed.status_code, processed.text[:1200])
+            return 0 if processed.status_code == 200 else 1
+    return 0
 
 
 if __name__ == "__main__":
