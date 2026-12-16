@@ -168,7 +168,17 @@ GREENGATE_MAX_TOKENS=200000
 
 Agent 输出中的 token 用量会被解析并写入 Evidence。超过预算时运行会停在 `budget_exceeded`，不会跑测试、不会推分支、不会开 PR。
 
-## 8. 验证
+## 8. 仓库白名单
+
+如果 GreenGate 接收多个组织的 webhook，建议限制可触发修复的仓库：
+
+```env
+GREENGATE_ALLOWED_REPOSITORIES=acme/api,acme/worker
+```
+
+不在白名单内的仓库会返回 `202 ignored: repository_not_allowed`，不会落库、不会执行 Agent。
+
+## 9. 验证
 
 ```bash
 uv run pytest
@@ -178,7 +188,7 @@ uv run greengate doctor --json
 
 `doctor` 会检查 webhook secret、GitHub 凭证、Agent 可执行文件、Docker、测试命令。
 
-## 9. 已知边界
+## 10. 已知边界
 
 - GreenGate 不会自动 merge；所有 PR 都是 Draft。
 - 高风险路径需要人工审批。

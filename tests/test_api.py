@@ -244,3 +244,12 @@ def test_health_and_metrics(tmp_path: Path) -> None:
     assert "greengate_runs_total 1" in metrics.text
     assert 'greengate_runs{status="received"} 1' in metrics.text
     assert "greengate_approvals_pending 0" in metrics.text
+
+
+def test_repository_allowlist(tmp_path: Path) -> None:
+    client = _client(tmp_path, allowed_repositories=("other/repo",))
+    body, headers = _signed(_payload())
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.status_code == 202
+    assert response.json()["reason"] == "repository_not_allowed"
+    assert client.get("/api/runs").json()["runs"] == []

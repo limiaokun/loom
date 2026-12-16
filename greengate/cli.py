@@ -194,8 +194,9 @@ def _demo(args: argparse.Namespace) -> int:
         store.add_event(
             record.id, "agent_finished", "codex completed", detail={"tokens_used": 8123}
         )
-        if status == "approval_required":
+        if patch_text:
             store.set_patch(record.id, patch_text)
+        if status == "approval_required":
             store.set_approval(record.id, approval_status="pending")
             store.add_event(record.id, "approval_required", "high-risk path requires approval")
         if pr_url:

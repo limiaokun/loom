@@ -523,6 +523,26 @@ class Runner:
 
             if policy.verdict == "review":
                 self._event(record.id, "approval_required", "high-risk path requires approval")
+                if record.sha:
+                    try:
+                        client.create_check_run(
+                            head_sha=record.sha,
+                            name="GreenGate / approval required",
+                            conclusion="action_required",
+                            title="Patch waiting for approval",
+                            summary=(
+                                "High-risk paths: "
+                                + ", ".join(policy.matched_paths)
+                                + ". Open GreenGate to approve or reject."
+                            ),
+                        )
+                        self._event(record.id, "check_run", "action_required Check Run created")
+                    except Exception as exc:  # noqa: BLE001
+                        self._event(
+                            record.id,
+                            "check_run_failed",
+                            f"could not create Check Run: {type(exc).__name__}: {exc}",
+                        )
                 updated = self.store.update_assessment(
                     record.id,
                     assessment,

@@ -560,7 +560,9 @@
         const cfg = s.settings || {};
         const checks = [
           ['Webhook 密钥', !!s.settings, '已配置'],
-          ['Docker 沙箱', s.docker_available, s.docker_available ? '可用' : '不可用（required 策略会 fail-closed）'],
+          ['Agent 已安装', !!(s.settings || {}).agent_installed, (s.settings || {}).agent_installed ? '可执行文件已找到' : '未找到，检查 PATH'],
+          ['仓库白名单', !((s.settings || {}).allowed_repositories || []).length, ((s.settings || {}).allowed_repositories || []).length ? ((s.settings || {}).allowed_repositories || []).join(', ') : '不限制'],
+          ['Docker 沙箱', s.docker_available, s.docker_available ? '可用' : (cfg.sandbox_policy === 'required' ? '不可用（required 策略会 fail-closed）' : '不可用（当前策略为 ' + esc(cfg.sandbox_policy || '—') + '）')],
           ['测试命令', !!cfg.test_command, cfg.test_command || '未配置'],
           ['Token 预算', !cfg.max_tokens || cfg.max_tokens > 0, cfg.max_tokens ? cfg.max_tokens.toLocaleString() + ' / run' : '不限制'],
           ['审批令牌', !cfg.approval_token_required, cfg.approval_token_required ? '已启用（审批需要 X-GreenGate-Approval-Token）' : '未启用'],
@@ -662,6 +664,10 @@
                     <div class="kv"><div class="k">耗时</div><div class="v">${ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) + 's' : '—'}</div></div>
                     <div class="kv"><div class="k">Draft PR</div><div class="v">${ev.draft_pr_url ? `<a href="${esc(ev.draft_pr_url)}" target="_blank" rel="noreferrer" style="color:var(--blue)">${esc(ev.draft_pr_url)}</a>` : '—'}</div></div>
                   </div>
+                  <details style="padding:0 14px 12px">
+                    <summary class="muted" style="cursor:pointer;font-size:11.5px">查看原始 Evidence JSON</summary>
+                    <pre class="code" style="margin-top:8px;border:1px solid var(--border);border-radius:8px">${esc(JSON.stringify(ev, null, 2))}</pre>
+                  </details>
                   ${(ev.metadata && (ev.metadata.error || ev.metadata.rerun_requested || (ev.metadata.policy_reasons && ev.metadata.policy_reasons.length))) ? `
                   <div style="padding:0 14px 12px">
                     <div class="notice ${ev.metadata.error ? 'error' : (ev.metadata.rerun_requested ? 'warn' : '')}">

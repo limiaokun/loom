@@ -185,6 +185,7 @@ def test_review_path_requires_approval_then_publishes(tmp_path: Path) -> None:
     assert pending.approval_status == "pending"
     assert fake.pr_calls == []
     assert pending.has_patch is True
+    assert fake.check_calls and fake.check_calls[0]["conclusion"] == "action_required"
 
     approved = runner.approve(record.id, actor="alice", note="looks safe")
     assert approved is not None

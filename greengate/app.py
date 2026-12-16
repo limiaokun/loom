@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ class Settings:
     max_tokens: int = 0
     approval_token: str = ""
     api_token: str = ""
+    allowed_repositories: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -81,6 +83,11 @@ class Settings:
             max_tokens=int(os.getenv("GREENGATE_MAX_TOKENS", "0") or "0"),
             approval_token=os.getenv("GREENGATE_APPROVAL_TOKEN", ""),
             api_token=os.getenv("GREENGATE_API_TOKEN", ""),
+            allowed_repositories=tuple(
+                item.strip().lower()
+                for item in os.getenv("GREENGATE_ALLOWED_REPOSITORIES", "").split(",")
+                if item.strip()
+            ),
         )
 
 
@@ -96,6 +103,23 @@ class ApproveRequest(BaseModel):
 
 def _run_dict(record: Any) -> dict[str, Any]:
     return record.to_dict()
+
+
+_AGENT_EXECUTABLES = {
+    "claude-code": "claude",
+    "codex": "codex",
+    "cursor-agent": "cursor-agent",
+    "deepseek-harness": "dsh",
+}
+
+
+def _agent_installed(backend: str, command: str) -> bool:
+    if command.strip():
+        candidate = Path(command.strip().strip('"').strip("'"))
+        if candidate.is_file() or shutil.which(command.strip()):
+            return True
+    name = _AGENT_EXECUTABLES.get(backend)
+    return bool(name and shutil.which(name))
 
 
 def create_app(
@@ -186,6 +210,19 @@ def create_app(
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="invalid_payload")
         result = parse_workflow_run_result(payload)
+        repo_name = None
+        repository_obj = payload.get("repository")
+        if isinstance(repository_obj, dict):
+            repo_name = repository_obj.get("full_name")
+        if (
+            settings.allowed_repositories
+            and repo_name
+            and str(repo_name).lower() not in settings.allowed_repositories
+        ):
+            return JSONResponse(
+                {"ok": True, "ignored": True, "reason": "repository_not_allowed"},
+                status_code=202,
+            )
         if result is not None and result["conclusion"] == "success":
             existing = store.get_by_workflow(result["repository"], result["workflow_run_id"])
             if existing is not None and existing.status in {
@@ -262,6 +299,8 @@ def create_app(
                 "max_tokens": settings.max_tokens,
                 "approval_token_required": bool(settings.approval_token),
                 "api_token_required": bool(settings.api_token),
+                "allowed_repositories": list(settings.allowed_repositories),
+                "agent_installed": _agent_installed(settings.agent_backend, settings.agent_command),
             },
             "docker_available": docker_available(),
         }
