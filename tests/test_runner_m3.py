@@ -229,3 +229,23 @@ def test_token_budget_blocks_publish(tmp_path: Path) -> None:
     assert updated.status == "budget_exceeded"
     assert updated.evidence["metadata"]["tokens_used"] == 9000
     assert fake.pr_calls == []
+
+
+def test_terminal_run_is_not_processed_twice(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    calls = []
+
+    def _agent(config, *, repo_dir, prompt):
+        calls.append(1)
+        return _agent_creating("hello.txt")(config, repo_dir=repo_dir, prompt=prompt)
+
+    runner = _runner(store, fake, _agent)
+    first = runner.process(record.id)
+    assert first is not None and first.status == "pr_opened"
+    second = runner.process(record.id)
+    assert second is not None and second.status == "pr_opened"
+    assert len(calls) == 1
+    assert len(fake.pr_calls) == 1
