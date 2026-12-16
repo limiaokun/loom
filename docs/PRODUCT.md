@@ -41,6 +41,12 @@ workflow_run failed
 - 托管用户凭证或转售模型。
 - 第一版支持所有 CI：先做 GitHub Actions。
 
+## 当前进度
+
+- M1 已完成：webhook、失败分类、Evidence、Runs 控制台。
+- M2 已有代码路径：GitHub 日志、Codex/Claude/DSH 执行、测试、Draft PR、Check Run。
+- 仍缺：Docker 沙箱默认化、flake rerun、审批 UI、真实仓库试点。
+
 ## MVP 验收
 
 - 一个真实仓库的失败 workflow → Draft PR。

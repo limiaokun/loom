@@ -8,13 +8,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from greengate import __version__
 from greengate.classify import classify_failure
 from greengate.evidence import build_evidence
+from greengate.runner import Runner, RunSettings
 from greengate.store import RunStore
 from greengate.webhook import parse_workflow_run, verify_signature
 
@@ -28,6 +29,13 @@ class Settings:
     db_path: Path
     host: str = "127.0.0.1"
     port: int = 8790
+    auto_process: bool = False
+    agent_backend: str = "codex"
+    agent_model: str = ""
+    agent_command: str = ""
+    agent_env_allowlist: tuple[str, ...] = ()
+    test_command: str = ""
+    dry_run: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -36,6 +44,18 @@ class Settings:
             db_path=Path(os.getenv("GREENGATE_DB", ".greengate/greengate.sqlite3")),
             host=os.getenv("GREENGATE_HOST", "127.0.0.1"),
             port=int(os.getenv("GREENGATE_PORT", "8790")),
+            auto_process=os.getenv("GREENGATE_AUTO_PROCESS", "1").lower()
+            in {"1", "true", "yes", "on"},
+            agent_backend=os.getenv("GREENGATE_AGENT_BACKEND", "codex"),
+            agent_model=os.getenv("GREENGATE_AGENT_MODEL", ""),
+            agent_command=os.getenv("GREENGATE_AGENT_COMMAND", ""),
+            agent_env_allowlist=tuple(
+                item.strip()
+                for item in os.getenv("GREENGATE_AGENT_ENV_ALLOWLIST", "").split(",")
+                if item.strip()
+            ),
+            test_command=os.getenv("GREENGATE_TEST_COMMAND", ""),
+            dry_run=os.getenv("GREENGATE_DRY_RUN", "").lower() in {"1", "true", "yes", "on"},
         )
 
 
@@ -48,9 +68,24 @@ def _run_dict(record: Any) -> dict[str, Any]:
     return record.to_dict()
 
 
-def create_app(settings: Settings | None = None, store: RunStore | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    store: RunStore | None = None,
+    runner: Runner | None = None,
+) -> FastAPI:
     settings = settings or Settings.from_env()
     store = store or RunStore(settings.db_path)
+    runner = runner or Runner(
+        store,
+        RunSettings(
+            agent_backend=settings.agent_backend,
+            agent_model=settings.agent_model,
+            agent_command=settings.agent_command,
+            env_allowlist=settings.agent_env_allowlist,
+            test_command=settings.test_command,
+            dry_run=settings.dry_run,
+        ),
+    )
 
     app = FastAPI(
         title="GreenGate",
@@ -59,6 +94,7 @@ def create_app(settings: Settings | None = None, store: RunStore | None = None) 
     )
     app.state.settings = settings
     app.state.store = store
+    app.state.runner = runner
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -71,7 +107,7 @@ def create_app(settings: Settings | None = None, store: RunStore | None = None) 
         return JSONResponse({"name": "GreenGate", "version": __version__})
 
     @app.post("/webhook/github")
-    async def github_webhook(request: Request) -> JSONResponse:
+    async def github_webhook(request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
         body = await request.body()
         signature = request.headers.get("X-Hub-Signature-256")
         if not verify_signature(settings.webhook_secret, body, signature):
@@ -97,6 +133,8 @@ def create_app(settings: Settings | None = None, store: RunStore | None = None) 
                 status_code=202,
             )
         record = store.create_run(failure, payload=payload)
+        if settings.auto_process and record.status == "received":
+            background_tasks.add_task(runner.process, record.id)
         return JSONResponse({"ok": True, "run": _run_dict(record)}, status_code=202)
 
     @app.get("/api/runs")
@@ -109,6 +147,16 @@ def create_app(settings: Settings | None = None, store: RunStore | None = None) 
         if record is None:
             raise HTTPException(status_code=404, detail="not_found")
         return {"run": _run_dict(record)}
+
+    @app.post("/api/runs/{run_id}/process")
+    def process(run_id: str) -> dict[str, Any]:
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        updated = runner.process(run_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        return {"run": _run_dict(updated)}
 
     @app.post("/api/runs/{run_id}/classify")
     def classify(run_id: str, payload: ClassifyRequest) -> dict[str, Any]:

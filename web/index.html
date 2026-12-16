@@ -150,6 +150,7 @@
           <textarea id="logs" placeholder="FAILED tests/test_checkout.py::test_pay - AssertionError..."></textarea>
           <div class="row">
             <button onclick="classifyRun()">分类这次失败</button>
+            <button onclick="processRun()" id="process-btn">执行修复</button>
             <span class="note" id="classify-result"></span>
           </div>
         </div>
@@ -226,6 +227,9 @@
           ['Auto fixable', run.auto_fixable ? 'yes' : 'no'],
           ['Rerun first', run.rerun_first ? 'yes' : 'no'],
           ['Evidence digest', evidence.patch_sha256 ? evidence.patch_sha256.slice(0, 16) + '…' : '—'],
+          ['Agent', evidence.agent_backend ? evidence.agent_backend + (evidence.agent_model ? ' / ' + evidence.agent_model : '') : '—'],
+          ['Tests', evidence.test_status || '—'],
+          ['Draft PR', evidence.draft_pr_url || '—'],
           ['Status', run.status],
         ];
         document.getElementById('detail-grid').innerHTML = rows.map(([k, v]) =>
@@ -259,6 +263,25 @@
           await loadRuns();
         } catch (err) {
           document.getElementById('classify-result').textContent = '失败：' + err.message;
+        }
+      }
+
+      async function processRun() {
+        if (!currentRun) return;
+        const button = document.getElementById('process-btn');
+        button.disabled = true;
+        document.getElementById('classify-result').textContent = '拉日志、执行 Agent、跑测试中…';
+        try {
+          const res = await fetch('/api/runs/' + encodeURIComponent(currentRun.id) + '/process', { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || data.error || res.status);
+          document.getElementById('classify-result').textContent = '状态：' + data.run.status;
+          await loadRuns();
+          openDetail(data.run);
+        } catch (err) {
+          document.getElementById('classify-result').textContent = '失败：' + err.message;
+        } finally {
+          button.disabled = false;
         }
       }
 

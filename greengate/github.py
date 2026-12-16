@@ -1,0 +1,172 @@
+"""Small GitHub REST client for GreenGate.
+
+Supports a GitHub App installation token or an explicit GITHUB_TOKEN. Logs are
+fetched through the Actions API; Draft PRs and Check Runs stay draft/human-gated.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+from github import Auth, GithubIntegration
+
+API = "https://api.github.com"
+
+
+@dataclass(frozen=True)
+class AppCredentials:
+    app_id: int
+    private_key: str
+    installation_id: int | None = None
+
+
+def _normalize_key(value: str) -> str:
+    key = value.strip()
+    while "\\n" in key:
+        key = key.replace("\\n", "\n")
+    return key
+
+
+def load_app_credentials(env: dict[str, str] | None = None) -> AppCredentials | None:
+    source = os.environ if env is None else env
+    app_id = (source.get("GREENGATE_GITHUB_APP_ID") or "").strip()
+    key = (source.get("GREENGATE_GITHUB_APP_PRIVATE_KEY") or "").strip()
+    key_file = (source.get("GREENGATE_GITHUB_APP_PRIVATE_KEY_FILE") or "").strip()
+    if key_file and not key:
+        key = Path(key_file).expanduser().read_text(encoding="utf-8")
+    if not app_id or not key:
+        return None
+    installation = (source.get("GREENGATE_GITHUB_INSTALLATION_ID") or "").strip()
+    return AppCredentials(
+        app_id=int(app_id),
+        private_key=_normalize_key(key),
+        installation_id=int(installation) if installation else None,
+    )
+
+
+def token_for_repository(repository: str, env: dict[str, str] | None = None) -> str:
+    source = os.environ if env is None else env
+    explicit = (source.get("GREENGATE_GITHUB_TOKEN") or source.get("GITHUB_TOKEN") or "").strip()
+    if explicit:
+        return explicit
+    credentials = load_app_credentials(source)
+    if credentials is None:
+        raise RuntimeError(
+            "GitHub credentials missing: set GREENGATE_GITHUB_TOKEN or "
+            "GREENGATE_GITHUB_APP_ID + GREENGATE_GITHUB_APP_PRIVATE_KEY_FILE"
+        )
+    auth = Auth.AppAuth(credentials.app_id, credentials.private_key)
+    integration = GithubIntegration(auth=auth)
+    installation_id = credentials.installation_id
+    if installation_id is None:
+        owner, name = repository.split("/", 1)
+        installation_id = integration.get_repo_installation(owner, name).id
+    return integration.get_access_token(installation_id).token
+
+
+class GitHubClient:
+    def __init__(
+        self,
+        token: str,
+        *,
+        repository: str,
+        http: httpx.Client | None = None,
+        api: str = API,
+    ) -> None:
+        self.token = token
+        self.repository = repository
+        self.api = api.rstrip("/")
+        self._http = http or httpx.Client(timeout=60, follow_redirects=True)
+
+    @property
+    def clone_url(self) -> str:
+        return f"https://x-access-token:{self.token}@github.com/{self.repository}.git"
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        response = self._http.request(
+            method, f"{self.api}{path}", headers=self._headers(), **kwargs
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"github {method} {path} -> {response.status_code}: {response.text[:300]}"
+            )
+        return response
+
+    def get_repo(self) -> dict[str, Any]:
+        return self._request("GET", f"/repos/{self.repository}").json()
+
+    def get_workflow_jobs(self, workflow_run_id: int) -> list[dict[str, Any]]:
+        data = self._request(
+            "GET",
+            f"/repos/{self.repository}/actions/runs/{workflow_run_id}/jobs?per_page=100",
+        ).json()
+        jobs = data.get("jobs")
+        return jobs if isinstance(jobs, list) else []
+
+    def download_job_logs(self, job: dict[str, Any]) -> str:
+        logs_url = job.get("logs_url")
+        if not logs_url:
+            job_id = job.get("id")
+            logs_url = f"{self.api}/repos/{self.repository}/actions/jobs/{job_id}/logs"
+        response = self._http.get(str(logs_url), headers=self._headers(), follow_redirects=True)
+        if response.status_code >= 400:
+            raise RuntimeError(f"github logs -> {response.status_code}: {response.text[:200]}")
+        return response.text
+
+    def create_check_run(
+        self,
+        *,
+        head_sha: str,
+        name: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        details_url: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "name": name,
+            "head_sha": head_sha,
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary},
+        }
+        if details_url:
+            body["details_url"] = details_url
+        return self._request("POST", f"/repos/{self.repository}/check-runs", json=body).json()
+
+    def create_draft_pull_request(
+        self,
+        *,
+        head: str,
+        base: str,
+        title: str,
+        body: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/repos/{self.repository}/pulls",
+            json={"title": title, "head": head, "base": base, "body": body, "draft": True},
+        ).json()
+
+
+def client_for_repository(
+    repository: str,
+    *,
+    env: dict[str, str] | None = None,
+    http_factory: Callable[[], httpx.Client] | None = None,
+) -> GitHubClient:
+    token = token_for_repository(repository, env)
+    http = http_factory() if http_factory else None
+    return GitHubClient(token, repository=repository, http=http)
