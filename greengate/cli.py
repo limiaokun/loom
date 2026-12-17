@@ -424,6 +424,49 @@ def _verify_predicate(args: argparse.Namespace) -> int:
     return 0 if valid else 2
 
 
+def _verify_pr(args: argparse.Namespace) -> int:
+    from greengate.github import client_for_repository
+    from greengate.pr_verify import verify_pull_request
+
+    client = client_for_repository(args.repo)
+    data = verify_pull_request(
+        args.pr,
+        args.test_command,
+        repository=args.repo,
+        client=client,
+        runs=args.runs,
+        negative_runs=args.negative_runs,
+        allow_test_changes=args.allow_test_changes,
+    )
+    verdict = data["verification"]["verdict"]
+    if args.check:
+        conclusion = (
+            "success"
+            if verdict == "allow"
+            else "failure"
+            if verdict == "block"
+            else "action_required"
+        )
+        details_url = f"{args.public_url.rstrip('/')}/#run/{args.pr}" if args.public_url else None
+        data["check"] = client.upsert_check_run(
+            head_sha=data["pull_request"]["head_sha"],
+            name="GreenGate / verification",
+            conclusion=conclusion,
+            title="Counterfactual PR verification",
+            summary="; ".join(data["verification"]["reasons"])[:1000],
+            details_url=details_url,
+        )
+    if args.json_output:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"pr: {data['pull_request']['html_url']}")
+        print(f"verdict: {verdict}")
+        for reason in data["verification"]["reasons"]:
+            print(f"reason: {reason}")
+        print(f"predicate_digest: {data['predicate_digest']}")
+    return 0 if verdict == "allow" else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -468,6 +511,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_patch.add_argument("--json", dest="json_output", action="store_true")
     verify_patch.set_defaults(func=_verify_patch)
+
+    verify_pr = sub.add_parser(
+        "verify-pr",
+        help="counterfactual verification of an existing GitHub pull request",
+    )
+    verify_pr.add_argument("--repo", required=True)
+    verify_pr.add_argument("--pr", type=int, required=True)
+    verify_pr.add_argument("--test-command", required=True)
+    verify_pr.add_argument("--runs", type=int, default=3)
+    verify_pr.add_argument("--negative-runs", type=int, default=1)
+    verify_pr.add_argument("--allow-test-changes", action="store_true")
+    verify_pr.add_argument("--check", action="store_true", help="write a GitHub Check Run")
+    verify_pr.add_argument("--public-url", default=None)
+    verify_pr.add_argument("--json", dest="json_output", action="store_true")
+    verify_pr.set_defaults(func=_verify_pr)
 
     sign_predicate = sub.add_parser(
         "sign-predicate",

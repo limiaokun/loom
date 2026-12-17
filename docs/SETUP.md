@@ -154,6 +154,15 @@ uv run greengate export-corpus --db .greengate/greengate.sqlite3 --out corpus.js
 cosign `sign-blob`。只在 trusted sign job 使用；agent job 不得有 `id-token: write`。详见
 `docs/SIGNING.md`。分发模板见 `docs/ACTIONS.md`。
 
+### 验证任意 PR
+
+```bash
+greengate verify-pr --repo owner/repo --pr 23 --test-command "uv run pytest -q" --check
+```
+
+用 GitHub PR diff 在 base commit 上做反事实验证；`--check` 写 `GreenGate / verification`。适合把
+GreenGate 作为任意 Agent/人类 PR 的 independent gate。
+
 ### required Check
 
 在 branch protection / Rulesets 中把 `GreenGate / verification` 设为 required status check。

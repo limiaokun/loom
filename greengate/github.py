@@ -165,6 +165,19 @@ class GitHubClient:
     def get_repo(self) -> dict[str, Any]:
         return self._request("GET", f"/repos/{self.repository}").json()
 
+    def get_pull_request(self, number: int) -> dict[str, Any]:
+        return self._request("GET", f"/repos/{self.repository}/pulls/{number}").json()
+
+    def get_pull_request_diff(self, number: int) -> str:
+        response = self._http.get(
+            f"{self.api}/repos/{self.repository}/pulls/{number}",
+            headers={**self._headers(), "Accept": "application/vnd.github.diff"},
+            follow_redirects=True,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"github pull diff -> {response.status_code}: {response.text[:200]}")
+        return response.text
+
     def download_archive(self, ref: str) -> tuple[bytes, str]:
         """Return (tarball bytes, commit sha) without using github.com git."""
         commit = self._request("GET", f"/repos/{self.repository}/commits/{ref}").json()

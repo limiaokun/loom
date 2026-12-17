@@ -124,6 +124,20 @@ clean git 仓库；验证器会在结束后恢复工作区。
 格式化、测试重命名、等价断言改写这类高误报情况只记录 `report`，不阻断。它防不住语义级弱化
 （例如把断言改得更宽松），所以还需要隐藏测试/人工抽检。
 
+### 验证任意 PR
+
+不只修 CI，也可以直接验证已有 PR：
+
+```bash
+greengate verify-pr \
+  --repo owner/repo --pr 23 \
+  --test-command "uv run pytest -q" \
+  --check
+```
+
+它拉 PR diff，在 base commit 上跑 baseline/patch/negative/test integrity；`--check` 会把结论写到 PR head
+的 `GreenGate / verification`。真实 PR #23 已验证 allow。
+
 ### 设为 required Check
 
 在 GitHub branch protection 或 Rulesets 中，把 status check 设为：
