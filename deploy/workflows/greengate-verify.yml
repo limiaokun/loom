@@ -47,15 +47,25 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install GreenGate
-        run: pipx install "git+https://github.com/your-org/greengate@${{ inputs.greengate_ref }}"
-      - name: Counterfactual verify
+        env:
+          GREEN_GATE_REF: ${{ inputs.greengate_ref }}
         run: |
+          set -euo pipefail
+          pipx install "git+https://github.com/your-org/greengate@${GREEN_GATE_REF}"
+      - name: Counterfactual verify
+        env:
+          PATCH_PATH: ${{ inputs.patch_path }}
+          TEST_COMMAND: ${{ inputs.test_command }}
+          RUNS: ${{ inputs.runs }}
+          NEGATIVE_RUNS: ${{ inputs.negative_runs }}
+        run: |
+          set -euo pipefail
           greengate verify-patch \
             --repo . \
-            --patch "${{ inputs.patch_path }}" \
-            --test-command "${{ inputs.test_command }}" \
-            --runs "${{ inputs.runs }}" \
-            --negative-runs "${{ inputs.negative_runs }}" \
+            --patch "$PATCH_PATH" \
+            --test-command "$TEST_COMMAND" \
+            --runs "$RUNS" \
+            --negative-runs "$NEGATIVE_RUNS" \
             --predicate-out verdict.json
       - uses: actions/upload-artifact@v4
         with:
@@ -76,9 +86,14 @@ jobs:
           name: greengate-verdict
       - uses: sigstore/cosign-installer@v3
       - name: Install GreenGate
-        run: pipx install "git+https://github.com/your-org/greengate@${{ inputs.greengate_ref }}"
+        env:
+          GREEN_GATE_REF: ${{ inputs.greengate_ref }}
+        run: |
+          set -euo pipefail
+          pipx install "git+https://github.com/your-org/greengate@${GREEN_GATE_REF}"
       - name: Sign predicate
         run: |
+          set -euo pipefail
           greengate sign-predicate \
             --statement verdict.json \
             --bundle verdict.sigstore.json

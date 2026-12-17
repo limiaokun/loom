@@ -62,6 +62,7 @@ def checkout_archive(client: GitHubClient, ref: str, repo_dir: Path) -> str:
             source = tar.extractfile(member)
             if source is not None:
                 target.write_bytes(source.read())
+                os.chmod(target, 0o755 if member.mode & 0o111 else 0o644)
     _must_git(repo_dir, "init")
     _must_git(repo_dir, "config", "user.name", "GreenGate")
     _must_git(repo_dir, "config", "user.email", "greengate@users.noreply.github.com")
@@ -115,6 +116,8 @@ def publish_directory(
         if status == "D":
             entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
             continue
+        if full_path.is_symlink():
+            raise RuntimeError(f"refusing to publish symlink: {path}")
         content = base64.b64encode(full_path.read_bytes()).decode("ascii")
         blob = client._request(
             "POST",

@@ -34,7 +34,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - Usage 页面：运行、Draft PR 转化率、token、成本、仓库与失败类型分布
 - Draft PR 幂等：已有同 head/base 的 open PR 直接复用，不重复创建
 - GitHub Enterprise：支持 `GREENGATE_GITHUB_API_URL` / `GREENGATE_GITHUB_WEB_URL`
-- API-only 传输：`GREENGATE_GIT_TRANSPORT=auto|git|api`；github.com:443 被阻断时用 tarball + Git Data API checkout/publish
+- API-only 传输：`GREENGATE_GIT_TRANSPORT=auto|git|api`；github.com:443 被阻断时用 tarball + Git Data API checkout/publish，拒绝 symlink、保留可执行位
 - 重跑闭环：workflow 重跑成功后把运行标记为 `resolved`
 - 审批令牌：可用 `GREENGATE_APPROVAL_TOKEN` 保护 approve/reject API
 - Evidence Bundle（失败签名、patch sha256、测试摘要、策略结论、成本/耗时）
@@ -114,7 +114,7 @@ clean git 仓库；验证器会在结束后恢复工作区。
 
 默认策略最严格：任何测试文件改动都 `block`。设置 `GREENGATE_ALLOW_TEST_CHANGES=1` 后仍会阻断：
 
-- 删除测试文件或测试函数
+- 删除测试文件或测试函数（Python/JS/Go/Ruby 测试命名）
 - 新增 `skip` / `skipif` / `xfail` / `.only` / `@Disabled`
 - 断言净减少（删除的断言多于新增）
 - 新增恒真断言（`assert True`、`expect(true)` 等）

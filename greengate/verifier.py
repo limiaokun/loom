@@ -28,7 +28,16 @@ from greengate.test_integrity import TestIntegrityReport, analyze_patch
 
 _SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 _TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs"}
-_TEST_SUFFIXES = (".test.py", ".spec.py", ".test.ts", ".spec.ts", ".test.js", ".spec.js")
+_TEST_SUFFIXES = (
+    ".test.py",
+    ".spec.py",
+    ".test.ts",
+    ".spec.ts",
+    ".test.js",
+    ".spec.js",
+    "_test.go",
+    "_spec.rb",
+)
 _IGNORED_DIRS = {
     "__pycache__",
     ".pytest_cache",
@@ -185,15 +194,6 @@ def _git(repo_dir: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _changed_files(repo_dir: Path) -> list[str]:
-    tracked = _git(repo_dir, "diff", "--name-only", "HEAD")
-    untracked = _git(repo_dir, "ls-files", "--others", "--exclude-standard")
-    paths: list[str] = []
-    for output in (tracked.stdout, untracked.stdout):
-        paths.extend(line.strip() for line in output.splitlines() if line.strip())
-    return sorted(set(paths))
-
-
 def _cleanup(repo_dir: Path) -> None:
     _git(repo_dir, "reset", "--hard", "HEAD")
     _git(repo_dir, "clean", "-fd")
@@ -300,11 +300,6 @@ def verify_patch(
             )
             return result("block")
         applied_patch = True
-
-        test_files_changed = [path for path in _changed_files(repo_dir) if is_test_file(path)]
-        if test_files_changed and not allow_test_changes:
-            reasons.append("patch changes test files: " + ", ".join(test_files_changed))
-            return result("block")
 
         for index in range(runs):
             patched.append(run_tests())

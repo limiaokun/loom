@@ -60,7 +60,7 @@ def _in_window(record: RunRecord, start: str) -> bool:
 def build_eval(store: RunStore, days: int = 30) -> dict[str, Any]:
     days = max(1, min(int(days), 365))
     start = (datetime.now(UTC).date() - timedelta(days=days - 1)).isoformat()
-    runs = [record for record in store.list_runs(limit=200) if _in_window(record, start)]
+    runs = [record for record in store.list_all_runs() if _in_window(record, start)]
 
     totals: dict[str, Any] = {
         "runs": len(runs),
@@ -141,7 +141,7 @@ def export_corpus(store: RunStore, path: Path, days: int = 30) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     count = 0
     with path.open("w", encoding="utf-8") as handle:
-        for record in store.list_runs(limit=200):
+        for record in store.list_all_runs():
             if not _in_window(record, start):
                 continue
             verification = _verification(record)

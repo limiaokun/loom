@@ -84,3 +84,16 @@ def test_archive_checkout_and_publish(tmp_path: Path) -> None:
     paths = {entry["path"] for entry in tree_call[2]["tree"]}
     assert paths == {"app.py", "new.txt"}
     assert any(call[1].endswith("/git/refs") for call in client.calls)
+
+
+def test_publish_refuses_symlink(tmp_path: Path) -> None:
+    client = FakeArchiveClient(_archive(tmp_path))
+    repo_dir = tmp_path / "repo"
+    checkout_archive(client, "main", repo_dir)
+    (repo_dir / "link").symlink_to("/etc/hosts")
+    try:
+        publish_directory(client, repo_dir, head_branch="greengate/ci-1", message="x")
+    except RuntimeError as exc:
+        assert "symlink" in str(exc)
+    else:
+        raise AssertionError("symlink should not be published")

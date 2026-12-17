@@ -111,6 +111,11 @@ class GitHubClient:
         self._http = http or httpx.Client(timeout=60, follow_redirects=True)
 
     @property
+    def remote_url(self) -> str:
+        host = self.web.split("://", 1)[-1].rstrip("/")
+        return f"https://{host}/{self.repository}.git"
+
+    @property
     def clone_url(self) -> str:
         host = self.web.split("://", 1)[-1].rstrip("/")
         return f"https://x-access-token:{self.token}@{host}/{self.repository}.git"

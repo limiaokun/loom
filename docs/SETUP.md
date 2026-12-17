@@ -159,7 +159,8 @@ GREENGATE_GIT_TRANSPORT=auto   # auto | git | api
 
 `api` 模式完全不使用 `github.com:443` 的 git 协议，只需要 `api.github.com`。适合企业网络只放行
 API、不放行 git 的环境。真实 PR #23 已用该模式跑通（baseline 3/3 fail、patched 3/3 pass、
-negative 1/1 fail、required Check success）。
+negative 1/1 fail、required Check success）。publish 会拒绝 symlink，并保留可执行位；agent 工作区的
+origin 会移除 token URL，避免测试代码读 `.git/config` 拿到凭证。
 
 ## 5. 沙箱
 

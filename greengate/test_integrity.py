@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,7 +22,16 @@ _TEST_DIRS = {
     "spec",
     "specs",
 }
-_TEST_SUFFIXES = (".test.py", ".spec.py", ".test.ts", ".spec.ts", ".test.js", ".spec.js")
+_TEST_SUFFIXES = (
+    ".test.py",
+    ".spec.py",
+    ".test.ts",
+    ".spec.ts",
+    ".test.js",
+    ".spec.js",
+    "_test.go",
+    "_spec.rb",
+)
 _SNAPSHOT_SUFFIXES = (".snap", ".snapshot")
 _SKIP_RE = re.compile(
     r"(?i)(@pytest\.mark\.(skip|skipif|xfail)|@unittest\.skip|"
@@ -106,9 +116,14 @@ def _parse_files(patch_text: str) -> dict[str, dict[str, Any]]:
     new_line = 0
     for raw in patch_text.splitlines():
         if raw.startswith("diff --git "):
-            parts = raw.split()
-            if len(parts) >= 4:
-                path = parts[3][2:] if parts[3].startswith("b/") else parts[3]
+            rest = raw[len("diff --git ") :]
+            if rest.startswith('"'):
+                parts = shlex.split(rest)
+                path = parts[1][2:] if len(parts) > 1 and parts[1].startswith("b/") else ""
+            else:
+                marker = rest.rfind(" b/")
+                path = rest[marker + 3 :] if marker != -1 else rest.rsplit(" ", 1)[-1][2:]
+            if path:
                 current = {"path": path, "added": [], "removed": [], "deleted": False}
                 files[path] = current
             continue

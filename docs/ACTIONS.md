@@ -29,6 +29,8 @@ jobs:
 - verify job 不给 `id-token: write`；测试代码无法拿 OIDC 身份。
 - sign job 不 checkout/执行仓库代码，只下载 verdict 并签名。
 - `greengate_ref` 必须固定完整 SHA，不要用 `main`。
+- 模板通过 `env:` 传递 `test_command / patch_path / greengate_ref`，不要改回 `${{ inputs.* }}` 直接插进
+  `run:`，否则调用方 workflow 可注入 sign job。
 - 即使这样，verify job 跑的是客户测试，测试理论上仍可篡改 verdict 文件；签名只证明
   “sign job 看到的 verdict”，不证明测试诚实。要升级为独立审计，必须让 GreenGate 控制执行环境，
   或客户提供可验证执行证明。详见 `docs/SIGNING.md`。

@@ -413,6 +413,14 @@ class RunStore:
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
         return self._from_row(row)
 
+    def list_all_runs(self, limit: int = 10000) -> list[RunRecord]:
+        limit = max(1, min(int(limit), 10000))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._from_row(row) for row in rows]
+
     def list_runs(
         self,
         limit: int = 50,

@@ -134,3 +134,35 @@ diff --git a/__snapshots__/app.snap b/__snapshots__/app.snap
     report = analyze_patch(patch, allow_test_changes=True)
     assert report.blocked is False
     assert report.snapshots_changed is True
+
+
+def test_go_test_files_are_detected():
+    from greengate.test_integrity import is_test_file
+
+    assert is_test_file("pkg/foo_test.go")
+    assert is_test_file("spec/foo_spec.rb")
+
+
+def test_paths_with_spaces_and_unicode_are_detected():
+    patch = """\
+diff --git a/tests/my test.py b/tests/my test.py
+--- a/tests/my test.py
++++ b/tests/my test.py
+@@ -1,2 +1,3 @@
+ def test_ok():
++    # comment
+     assert True
+diff --git a/tests/tést.py b/tests/tést.py
+--- a/tests/tést.py
++++ b/tests/tést.py
+@@ -1,2 +1,3 @@
+ def test_ok():
++    # comment
+     assert True
+"""
+    strict = analyze_patch(patch)
+    assert strict.blocked is True
+    assert "tests/my test.py" in strict.test_files_changed
+    assert "tests/tést.py" in strict.test_files_changed
+    allowed = analyze_patch(patch, allow_test_changes=True)
+    assert allowed.blocked is False

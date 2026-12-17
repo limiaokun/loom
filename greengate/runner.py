@@ -357,6 +357,9 @@ class Runner:
             else:
                 try:
                     repo_dir = _clone_repo(client.clone_url, workdir, branch, env_git)
+                    clean_remote = getattr(client, "remote_url", None)
+                    if clean_remote:
+                        _git(["remote", "set-url", "origin", clean_remote], repo_dir, env=env_git)
                     base_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
                 except RuntimeError:
                     if self.settings.git_transport == "git":
@@ -523,6 +526,8 @@ class Runner:
                             base_sha=base_sha,
                         )
                         preflight_payload = preflight.to_dict()
+                        preflight_payload["git_transport"] = transport
+                        preflight_payload["base_sha"] = base_sha
                         preflight_payload["predicate"] = preflight_statement
                         preflight_payload["predicate_digest"] = statement_digest(
                             preflight_statement
@@ -693,6 +698,8 @@ class Runner:
                     base_sha=base_sha,
                 )
                 verification = verification_result.to_dict()
+                verification["git_transport"] = transport
+                verification["base_sha"] = base_sha
                 verification["predicate"] = statement
                 verification["predicate_digest"] = statement_digest(statement)
                 test_status = "passed" if verification_result.allowed else "failed"
@@ -879,7 +886,7 @@ class Runner:
                 evidence=evidence,
                 patch_text=outcome.patch,
                 client=client,
-                transport=self.settings.git_transport,
+                transport=transport,
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -925,12 +932,18 @@ class Runner:
             )
         evidence = replace(evidence, approval="approved", policy_verdict="review")
         try:
+            transport = (
+                ((record.evidence or {}).get("metadata") or {})
+                .get("verification", {})
+                .get("git_transport", "auto")
+            )
             published = self._publish(
                 record=record,
                 assessment=assessment,
                 evidence=evidence,
                 patch_text=patch_text,
                 client=client,
+                transport=transport,
             )
             return (
                 self.store.set_approval(
@@ -992,13 +1005,16 @@ class Runner:
             head_branch = f"greengate/ci-{record.workflow_run_id}"
             default_branch = str(client.get_repo().get("default_branch") or "main")
             base = record.branch or default_branch
+            verification_meta = (evidence.metadata or {}).get("verification") or {}
+            verified_base = str(verification_meta.get("base_sha") or "")
+            checkout_ref = verified_base or base
             repo_dir = workdir / "repo"
             patch_file = workdir / "changes.patch"
             patch_file.write_text(patch_text, encoding="utf-8")
             used_transport = "git"
 
             if transport == "api":
-                checkout_archive(client, base, repo_dir)
+                checkout_archive(client, checkout_ref, repo_dir)
                 _git(["apply", "--whitespace=nowarn", str(patch_file)], repo_dir, env=env_git)
                 head_sha = publish_directory(
                     client,
@@ -1010,6 +1026,19 @@ class Runner:
             else:
                 try:
                     repo_dir = _clone_repo(client.clone_url, workdir, record.branch, env_git)
+                    if verified_base:
+                        current = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
+                        if current != verified_base:
+                            _git(
+                                ["fetch", "--depth", "1", "origin", verified_base],
+                                repo_dir,
+                                env=env_git,
+                            )
+                            _git(
+                                ["checkout", "--detach", verified_base],
+                                repo_dir,
+                                env=env_git,
+                            )
                     _git(
                         ["apply", "--whitespace=nowarn", str(patch_file)],
                         repo_dir,
@@ -1045,7 +1074,7 @@ class Runner:
                         f"git publish failed, using API transport: {type(exc).__name__}",
                     )
                     shutil.rmtree(repo_dir, ignore_errors=True)
-                    checkout_archive(client, base, repo_dir)
+                    checkout_archive(client, checkout_ref, repo_dir)
                     _git(
                         ["apply", "--whitespace=nowarn", str(patch_file)],
                         repo_dir,
@@ -1069,7 +1098,6 @@ class Runner:
                         "pr_lookup_failed",
                         f"could not look up existing PR: {type(exc).__name__}: {exc}",
                     )
-            verification_meta = (evidence.metadata or {}).get("verification") or {}
             verification_verdict = verification_meta.get("verdict") or "disabled"
             if self.settings.verification_enabled and verification_verdict == "allow":
                 check_conclusion = "success"
