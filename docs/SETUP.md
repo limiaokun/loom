@@ -128,6 +128,15 @@ uv run greengate verify-patch \
 未接入 required Check 的客户可以在 agent harness 内调用 `greengate.gate.gate_patch`；block /
 inconclusive 会抛 `PatchBlocked`，携带 baseline/patched/negative 反例。详见 README。
 
+### 结果指标与语料
+
+```bash
+uv run greengate eval --db .greengate/greengate.sqlite3 --days 30 --json
+uv run greengate export-corpus --db .greengate/greengate.sqlite3 --out corpus.jsonl
+```
+
+语料默认只导出 metadata，不导出原始日志和 patch 文本。跨客户共享必须另行 opt-in。
+
 ### 签名
 
 `greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json` 调用

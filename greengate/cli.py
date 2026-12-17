@@ -318,6 +318,36 @@ def _sign_predicate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval(args: argparse.Namespace) -> int:
+    from greengate.eval import build_eval
+    from greengate.store import RunStore
+
+    db = Path(args.db or os.getenv("GREENGATE_DB", ".greengate/greengate.sqlite3"))
+    summary = build_eval(RunStore(db), days=args.days)
+    if args.json_output:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        totals = summary["totals"]
+        print(f"runs: {totals['runs']}")
+        print(f"verified allow: {totals['verified_allow']}")
+        print(f"verified block: {totals['verified_block']}")
+        print(f"acceptance rate: {totals['acceptance_rate']:.1%}")
+        print(f"test integrity violations: {totals['test_integrity_violations']}")
+        print(f"tokens: {totals['tokens']}")
+        print(f"cost: ${totals['cost_usd']:.4f}")
+    return 0
+
+
+def _export_corpus(args: argparse.Namespace) -> int:
+    from greengate.eval import export_corpus
+    from greengate.store import RunStore
+
+    db = Path(args.db or os.getenv("GREENGATE_DB", ".greengate/greengate.sqlite3"))
+    count = export_corpus(RunStore(db), Path(args.out), days=args.days)
+    print(f"exported {count} rows to {args.out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -371,6 +401,18 @@ def build_parser() -> argparse.ArgumentParser:
     sign_predicate.add_argument("--cosign", default="cosign")
     sign_predicate.add_argument("--key", default=None, help="offline key path; omit for keyless")
     sign_predicate.set_defaults(func=_sign_predicate)
+
+    eval_cmd = sub.add_parser("eval", help="show verification outcome metrics")
+    eval_cmd.add_argument("--db", default=None)
+    eval_cmd.add_argument("--days", type=int, default=30)
+    eval_cmd.add_argument("--json", dest="json_output", action="store_true")
+    eval_cmd.set_defaults(func=_eval)
+
+    corpus = sub.add_parser("export-corpus", help="export opt-in repair corpus JSONL")
+    corpus.add_argument("--db", default=None)
+    corpus.add_argument("--out", required=True)
+    corpus.add_argument("--days", type=int, default=30)
+    corpus.set_defaults(func=_export_corpus)
 
     return parser
 

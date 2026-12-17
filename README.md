@@ -186,6 +186,17 @@ uv run greengate verify --evidence greengate-run_123.json --patch changes.patch 
 
 校验通过返回 `0`，证据或 patch 不匹配返回 `2`，文件缺失、不可读或 JSON 无效返回 `1`。
 
+## 结果指标与语料
+
+```bash
+uv run greengate eval --db .greengate/greengate.sqlite3 --days 30
+uv run greengate export-corpus --db .greengate/greengate.sqlite3 --out corpus.jsonl
+```
+
+`eval` 统计 verified allow/block、acceptance rate、test-integrity violations、tokens、成本、仓库分布。
+`export-corpus` 输出可选的 JSONL：run、verdict、test-integrity 规则、predicate digest、成本和耗时；
+不包含原始日志或 patch 文本。这是 per-customer oracle/outcome 资产的起点，不做跨客户默认共享。
+
 ## API
 
 | 方法 | 路径 | 说明 |
