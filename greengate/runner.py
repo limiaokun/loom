@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -87,6 +88,30 @@ def _git(args: list[str], cwd: Path, *, env: dict[str, str] | None = None) -> st
     if completed.returncode != 0:
         raise RuntimeError(redact(completed.stderr.strip() or completed.stdout.strip()))
     return completed.stdout.strip()
+
+
+def _clone_repo(
+    url: str,
+    workdir: Path,
+    branch: str | None,
+    env: dict[str, str],
+) -> Path:
+    repo_dir = workdir / "repo"
+    clone_args = ["clone", "--depth", "1"]
+    if branch:
+        clone_args.extend(["--branch", branch])
+    clone_args.extend([url, str(repo_dir)])
+    last_error: Exception | None = None
+    for attempt in range(3):
+        shutil.rmtree(repo_dir, ignore_errors=True)
+        try:
+            _git(clone_args, workdir, env=env)
+            return repo_dir
+        except RuntimeError as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(2**attempt)
+    raise RuntimeError(f"git clone failed after retries: {last_error}")
 
 
 def _sanitized_test_env(env: dict[str, str], allowlist: tuple[str, ...]) -> dict[str, str]:
@@ -305,18 +330,10 @@ class Runner:
 
         workdir = Path(tempfile.mkdtemp(prefix="greengate-run-"))
         try:
-            repo_dir = workdir / "repo"
             branch = record.branch
-            clone_args = ["clone", "--depth", "1"]
-            if branch:
-                clone_args.extend(["--branch", branch])
-            clone_args.extend([client.clone_url, str(repo_dir)])
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
-            try:
-                _git(clone_args, workdir, env=env_git)
-            except RuntimeError as exc:
-                raise RuntimeError(f"git clone failed: {exc}") from exc
+            repo_dir = _clone_repo(client.clone_url, workdir, branch, env_git)
 
             default_branch = str(client.get_repo().get("default_branch") or "main")
             checked_out_branch = record.branch or default_branch
@@ -738,14 +755,9 @@ class Runner:
     ) -> RunRecord:
         workdir = Path(tempfile.mkdtemp(prefix="greengate-publish-"))
         try:
-            repo_dir = workdir / "repo"
-            clone_args = ["clone", "--depth", "1"]
-            if record.branch:
-                clone_args.extend(["--branch", record.branch])
-            clone_args.extend([client.clone_url, str(repo_dir)])
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
-            _git(clone_args, workdir, env=env_git)
+            repo_dir = _clone_repo(client.clone_url, workdir, record.branch, env_git)
             patch_file = workdir / "changes.patch"
             patch_file.write_text(patch_text, encoding="utf-8")
             _git(["apply", "--whitespace=nowarn", str(patch_file)], repo_dir, env=env_git)
@@ -765,6 +777,7 @@ class Runner:
                 repo_dir,
                 env=env_git,
             )
+            head_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
             _git(["push", "--force-with-lease", "origin", head_branch], repo_dir, env=env_git)
             base = record.branch or str(client.get_repo().get("default_branch") or "main")
             pr = None
@@ -789,7 +802,7 @@ class Runner:
                 )
             pr_url = str(pr.get("html_url") or "")
             client.create_check_run(
-                head_sha=record.sha or "",
+                head_sha=head_sha or record.sha or "",
                 name="GreenGate / CI repair",
                 conclusion="neutral",
                 title="Patch ready for human review",
@@ -799,8 +812,17 @@ class Runner:
                 ),
                 details_url=pr_url or None,
             )
-            final_evidence = replace(evidence, draft_pr_url=pr_url or None)
-            self._event(record.id, "pr_opened", f"Draft PR created: {pr_url}")
+            final_evidence = replace(
+                evidence,
+                draft_pr_url=pr_url or None,
+                metadata={**(evidence.metadata or {}), "head_sha": head_sha},
+            )
+            self._event(
+                record.id,
+                "pr_opened",
+                f"Draft PR created: {pr_url}",
+                head_sha=head_sha,
+            )
             return (
                 self.store.update_assessment(
                     record.id,

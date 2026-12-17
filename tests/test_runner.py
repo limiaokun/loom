@@ -125,3 +125,5 @@ def test_runner_opens_draft_pr_and_check(tmp_path: Path) -> None:
     assert updated.evidence["draft_pr_url"] == "https://example.test/pr/1"
     assert fake.pr_calls[0]["head"].startswith("greengate/ci-")
     assert fake.check_calls[0]["conclusion"] == "neutral"
+    assert len(fake.check_calls[0]["head_sha"]) == 40
+    assert fake.check_calls[0]["head_sha"] != "abc123"
