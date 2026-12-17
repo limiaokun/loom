@@ -87,7 +87,8 @@ Agent 出 patch 后，GreenGate 不会只跑一次测试。它会重置到 base�
 uv run greengate verify-patch \
   --repo /path/to/clean-repo \
   --patch /path/to/fix.patch \
-  --test-command "uv run pytest -q"
+  --test-command "uv run pytest -q" \
+  --predicate-out verdict.json
 ```
 
 检查项：
@@ -100,6 +101,10 @@ uv run greengate verify-patch \
 
 `allow` 返回 `0`，`block` / `inconclusive` 返回 `2`，文件或参数错误返回 `1`。`--repo` 必须是
 clean git 仓库；验证器会在结束后恢复工作区。
+
+`--predicate-out` 输出标准 in-toto Statement v1 信封 + GreenGate verification predicate
+（`https://greengate.dev/attestation/verification/v1`），不自定义信封。签名应由 trusted verify job
+用 cosign/其他 signer 完成，而不是在 agent 运行的 runner 上签。
 
 配置：
 

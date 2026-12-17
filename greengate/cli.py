@@ -268,8 +268,22 @@ def _verify_patch(args: argparse.Namespace) -> int:
         negative_runs=args.negative_runs,
         allow_test_changes=args.allow_test_changes,
     )
+    payload = result.to_dict()
+    predicate_path = None
+    predicate_digest = None
+    if args.predicate_out:
+        from greengate.predicate import build_statement, statement_digest
+
+        statement = build_statement(repo_dir, result)
+        predicate_digest = statement_digest(statement)
+        predicate_path = Path(args.predicate_out)
+        predicate_path.write_text(
+            json.dumps(statement, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        payload["predicate"] = statement
+        payload["predicate_digest"] = predicate_digest
     if args.json_output:
-        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"verdict: {result.verdict}")
         print(f"patch_sha256: {result.patch_sha256}")
@@ -281,6 +295,9 @@ def _verify_patch(args: argparse.Namespace) -> int:
             print(f"reason: {reason}")
         if result.test_files_changed:
             print("test_files_changed: " + ", ".join(result.test_files_changed))
+        if predicate_path is not None:
+            print(f"predicate: {predicate_path}")
+            print(f"predicate_digest: {predicate_digest}")
     return 0 if result.allowed else 2
 
 
@@ -322,6 +339,9 @@ def build_parser() -> argparse.ArgumentParser:
     verify_patch.add_argument("--runs", type=int, default=3)
     verify_patch.add_argument("--negative-runs", type=int, default=1)
     verify_patch.add_argument("--allow-test-changes", action="store_true")
+    verify_patch.add_argument(
+        "--predicate-out", default=None, help="write an in-toto statement JSON here"
+    )
     verify_patch.add_argument("--json", dest="json_output", action="store_true")
     verify_patch.set_defaults(func=_verify_patch)
 

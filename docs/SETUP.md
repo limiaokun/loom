@@ -106,8 +106,13 @@ GREENGATE_VERIFY_NEGATIVE_RUNS=1
 CLI：
 
 ```bash
-uv run greengate verify-patch --repo . --patch fix.patch --test-command "uv run pytest -q"
+uv run greengate verify-patch \
+  --repo . --patch fix.patch --test-command "uv run pytest -q" \
+  --predicate-out verdict.json
 ```
+
+`--predicate-out` 产出 in-toto Statement v1 + GreenGate predicate。签名由 trusted verify job
+（cosign keyless 等）负责，不要在不可信的 agent job 里签。
 
 ## 4. 沙箱
 

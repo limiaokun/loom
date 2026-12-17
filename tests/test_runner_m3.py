@@ -470,3 +470,25 @@ def test_runner_requires_counterfactual_verification(tmp_path: Path) -> None:
     assert verification["baseline"][0]["status"] == "failed"
     assert verification["patched"][0]["status"] == "passed"
     assert verification["negative"][0]["status"] == "failed"
+
+
+def test_runner_blocks_and_reports_verification_failure(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(
+        store,
+        fake,
+        _agent_creating("hello.txt"),
+        test_command="false",
+        verification_enabled=True,
+        verification_runs=1,
+        verification_negative_runs=1,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "verification_blocked"
+    assert updated.evidence["metadata"]["verification"]["verdict"] == "block"
+    assert fake.pr_calls == []
+    assert fake.check_calls[0]["conclusion"] == "failure"

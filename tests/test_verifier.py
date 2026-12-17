@@ -151,3 +151,50 @@ def test_verify_patch_cli(tmp_path: Path, capsys) -> None:
 
     assert code == 0
     assert '"verdict": "allow"' in capsys.readouterr().out
+
+
+def test_predicate_statement(tmp_path: Path) -> None:
+    from greengate.predicate import PREDICATE_TYPE, build_statement, statement_digest
+
+    repo = _repo(tmp_path)
+    patch = _patch(repo, {"app.py": "def answer():\n    return 2\n"})
+    result = verify_patch(repo, patch, _test_command(), runs=1, negative_runs=1)
+    statement = build_statement(repo, result, repository="acme/demo")
+    assert statement["_type"] == "https://in-toto.io/Statement/v1"
+    assert statement["predicateType"] == PREDICATE_TYPE
+    assert statement["predicate"]["verdict"] == "allow"
+    assert statement["predicate"]["patch_sha256"] == result.patch_sha256
+    assert statement["subject"][1]["digest"]["sha256"] == result.patch_sha256
+    assert len(statement_digest(statement)) == 64
+
+
+def test_verify_patch_cli_writes_predicate(tmp_path: Path, capsys) -> None:
+    repo = _repo(tmp_path)
+    patch = _patch(repo, {"app.py": "def answer():\n    return 2\n"})
+    patch_path = tmp_path / "fix.patch"
+    patch_path.write_text(patch, encoding="utf-8")
+    out_path = tmp_path / "predicate.json"
+
+    code = main(
+        [
+            "verify-patch",
+            "--repo",
+            str(repo),
+            "--patch",
+            str(patch_path),
+            "--test-command",
+            _test_command(),
+            "--runs",
+            "1",
+            "--negative-runs",
+            "1",
+            "--predicate-out",
+            str(out_path),
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert '"predicate_digest"' in output
+    assert out_path.is_file()

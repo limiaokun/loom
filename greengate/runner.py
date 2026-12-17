@@ -596,6 +596,26 @@ class Runner:
                         if verification_result.verdict == "block"
                         else "verification_inconclusive"
                     )
+                    if record.sha:
+                        try:
+                            client.create_check_run(
+                                head_sha=record.sha,
+                                name="GreenGate / verification",
+                                conclusion=(
+                                    "failure"
+                                    if verification_result.verdict == "block"
+                                    else "neutral"
+                                ),
+                                title="Counterfactual verification did not pass",
+                                summary="; ".join(verification_result.reasons)[:1000],
+                            )
+                            self._event(record.id, "verification_check", status)
+                        except Exception as exc:  # noqa: BLE001
+                            self._event(
+                                record.id,
+                                "verification_check_failed",
+                                f"could not create Check Run: {type(exc).__name__}: {exc}",
+                            )
                     return (
                         self.store.update_assessment(
                             record.id,
