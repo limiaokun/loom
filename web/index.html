@@ -736,6 +736,9 @@
         }
         if (r.evidence) {
           actions.push(`<button class="btn" onclick="downloadEvidence()">下载证据</button>`);
+          if (verification.predicate) {
+            actions.push(`<button class="btn" onclick="downloadPredicate()">下载 Predicate</button>`);
+          }
           actions.push(`<button class="btn" onclick="verifyEvidence()">校验证据</button>`);
         }
         if (!['pr_opened', 'approval_required', 'approved'].includes(r.status)) {
@@ -947,6 +950,30 @@
           link.click();
           URL.revokeObjectURL(url);
           toast('证据包已下载');
+        } catch (err) {
+          toast('下载失败：' + err.message);
+        }
+      }
+
+      async function downloadPredicate() {
+        if (!state.run || !ensureApiToken()) return;
+        try {
+          const headers = {};
+          const token = sessionStorage.getItem('gg_api_token');
+          if (token) headers['X-GreenGate-Token'] = token;
+          const res = await fetch(
+            '/api/runs/' + encodeURIComponent(state.run.id) + '/predicate',
+            { headers }
+          );
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'greengate-' + state.run.id + '.intoto.json';
+          link.click();
+          URL.revokeObjectURL(url);
+          toast('Predicate 已下载');
         } catch (err) {
           toast('下载失败：' + err.message);
         }

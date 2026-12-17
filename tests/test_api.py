@@ -334,3 +334,61 @@ def test_classify_and_retry_reject_finalized_runs(tmp_path: Path) -> None:
         ).status_code
         == 409
     )
+
+
+def test_predicate_endpoint(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    run = client.post("/webhook/github", content=body, headers=headers).json()["run"]
+    store = client.app.state.store
+    store.update_assessment(
+        run["id"],
+        __import__("greengate.models", fromlist=["FailureAssessment"]).FailureAssessment(
+            failure_class=__import__(
+                "greengate.models", fromlist=["FailureClass"]
+            ).FailureClass.TEST,
+            confidence=1.0,
+            reasons=["seed"],
+            auto_fixable=True,
+            rerun_first=False,
+            summary="seed",
+        ),
+        evidence={
+            "schema_version": 1,
+            "run_id": run["id"],
+            "repository": "acme/demo",
+            "workflow_name": "CI",
+            "workflow_run_id": 1001,
+            "failure_class": "test",
+            "failure_signature": "",
+            "agent_backend": "codex",
+            "agent_model": "",
+            "prompt_sha256": "",
+            "attempt_id": "",
+            "sandbox_mode": "local",
+            "patch_sha256": "",
+            "changed_files": [],
+            "test_command": "true",
+            "test_status": "passed",
+            "test_output_sha256": "",
+            "policy_verdict": "allow",
+            "approval": "not_required",
+            "cost_usd": 0.0,
+            "duration_ms": 0,
+            "draft_pr_url": None,
+            "created_at": "2026-12-17T00:00:00Z",
+            "metadata": {
+                "verification": {
+                    "verdict": "allow",
+                    "predicate": {
+                        "_type": "https://in-toto.io/Statement/v1",
+                        "predicateType": "https://greengate.dev/attestation/verification/v1",
+                    },
+                }
+            },
+        },
+        status="pr_opened",
+    )
+    response = client.get(f"/api/runs/{run['id']}/predicate")
+    assert response.status_code == 200
+    assert response.json()["predicateType"].endswith("/verification/v1")

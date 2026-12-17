@@ -449,6 +449,19 @@ def create_app(
             raise HTTPException(status_code=404, detail="not_found")
         return {"run": _run_dict(updated)}
 
+    @app.get("/api/runs/{run_id}/predicate")
+    def get_predicate(run_id: str, request: Request) -> JSONResponse:
+        _check_api_token(request)
+        record = store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="not_found")
+        verification = ((record.evidence or {}).get("metadata") or {}).get("verification")
+        predicate = verification.get("predicate") if isinstance(verification, dict) else None
+        if not isinstance(predicate, dict):
+            raise HTTPException(status_code=404, detail="predicate_not_found")
+        headers = {"Content-Disposition": f'attachment; filename="greengate-{run_id}.intoto.json"'}
+        return JSONResponse(predicate, headers=headers)
+
     @app.get("/api/runs/{run_id}/evidence")
     def get_evidence(run_id: str, request: Request, download: bool = False) -> JSONResponse:
         _check_api_token(request)
