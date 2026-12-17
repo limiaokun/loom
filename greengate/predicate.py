@@ -18,6 +18,11 @@ from greengate.verifier import VerificationResult
 
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://greengate.dev/attestation/verification/v1"
+DIGEST_RULE = {
+    "algorithm": "sha256",
+    "input": "in-toto statement",
+    "canonicalization": "json-sort-keys-compact-utf8",
+}
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -52,6 +57,7 @@ def build_statement(
         subject_name = "local-repository"
     predicate = {
         "verifier": {"name": "greengate", "version": __version__},
+        "digest_rule": DIGEST_RULE,
         "verdict": result.verdict,
         "reasons": result.reasons,
         "base_sha": sha,

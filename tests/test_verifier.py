@@ -163,6 +163,9 @@ def test_predicate_statement(tmp_path: Path) -> None:
     assert statement["_type"] == "https://in-toto.io/Statement/v1"
     assert statement["predicateType"] == PREDICATE_TYPE
     assert statement["predicate"]["verdict"] == "allow"
+    assert statement["predicate"]["digest_rule"]["canonicalization"] == (
+        "json-sort-keys-compact-utf8"
+    )
     assert statement["predicate"]["patch_sha256"] == result.patch_sha256
     assert statement["subject"][1]["digest"]["sha256"] == result.patch_sha256
     assert len(statement_digest(statement)) == 64

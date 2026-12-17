@@ -41,14 +41,49 @@ Autopilot trigger
   - 最小性：路径唯一、条目数下界 1、PR 恰好 1 新增
 - DSH 首次在 Deveco runtime 上长时间无输出，task 已取消；切到 Claude runtime 后重新排入审查 task。
 
-## Runtime 现实
+## 真实 Runtime（已注册）
 
-Multica 当前 workspace 只有两个在线 runtime：
+Linux daemon 注册了独立 runtime：
 
-- `Claude (mimo)`：Claude Code
-- `Deveco (mimo)`
+| Provider | Runtime ID | 绑定 Agent |
+| --- | --- | --- |
+| Claude Desktop | `5aeaa712-2fb3-47aa-9536-b8a4997d7a74` | Claude · 规划与裁决 |
+| Codex Linux | `2f5b680a-6a3e-406e-b1e9-46fff31a736c` | Codex · 实现与重构 |
+| DSH Linux | `15319739-854d-4830-9b6e-21c438752192` | DSH · 对抗审查 |
 
-Codex/DSH 的真实 runtime 没有在线，所以三个 Agent 目前是“角色 Agent”，绑定到可用 runtime。要让它们真正执行各自 CLI，需要先把 Codex/DSH runtime 注册到 Multica daemon（本地 CLI 或自托管 daemon），再更新 Agent 的 `runtime_id`。
+启动 daemon（在持久机器上）：
+
+```bash
+export MULTICA_WORKSPACE_ID=21827933-a1e6-420e-8c13-48578818b24f
+export CODEX_HOME=/path/to/codex-home
+export DSH_HOME=/path/to/dsh-home
+export MULTICA_DSH_PATH=/path/to/dsh
+multica --profile gg-multica daemon start \
+  --device-name gg-linux --runtime-name "GreenGate Linux" --max-concurrent-tasks 3
+```
+
+DSH 注册注意：Multica DSH runtime bundle `@multica-ai/dsh-runtime@0.2.1-private.1` 要求 DSH
+`>=0.2.2-rc.1 <0.3.0`。安装 manifest 时必须从 profile 的 `dsh.profile.bundles` 移除
+`@deepseek-ai/dsh-headless`，否则 `--probe` 会被 headless app 拒绝；移除后 probe 返回
+`{"v":1,"type":"probe","runtime":"dsh","protocol_version":1}`。
+
+## POLA-3：真实三 runtime 终裁
+
+真实运行结果：
+
+- Claude leader：独立复现 base fail 3/3、head pass 3/3、负控 notfixed/fixedx fail。
+- Codex：独立 tree diff，仅 `greengate_demo.txt`，minimal=true。
+- DSH：stale base PASS、workflow blob 未污染、patch 最小。
+- Claude 终裁：**ALLOW**（patch 级）。
+
+终裁给出的 3 条治理项（不阻断 PR #23）：
+
+1. workflow 的第三方 action 全部 pin 到 40 位 commit SHA。
+2. 开 branch protection/ruleset，把 `test` 设为 required check，不要只靠口头约定。
+3. 职责分离：写 patch 的 bot 不应同时发布 gate 类 Check；`GreenGate / verification` 自证 check
+   不能作为独立放行证据。独立证据应取 GitHub Actions 的 `test` check 或独立 verifier。
+
+POLA-3 issue 状态：`in_review`。Multica 工作流本身已验证可用。
 
 ## 触发方式
 
