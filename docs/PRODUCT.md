@@ -74,3 +74,5 @@ workflow_run failed
 4. **M4**：安装包、doctor、真实仓库试点。
 
 方向辩论与取舍见 `docs/DIRECTION.md`。
+
+三方五轮辩论（Claude/Codex/DSH）见 `docs/DEBATE_5R.md`。
