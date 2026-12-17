@@ -26,6 +26,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 沙箱策略：`required` 默认 fail-closed；无 Docker 时拒绝执行并记录原因
 - 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
 - **对抗性反事实验证**：baseline 3/3 fail、patch 3/3 pass、negative control、test integrity；只有 `allow` 才允许发布
+- **required Check**：`GreenGate / verification` 幂等 upsert；allow→success、approval→action_required、block→failure、inconclusive→action_required
 - 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算和路径策略
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
@@ -105,6 +106,23 @@ clean git 仓库；验证器会在结束后恢复工作区。
 `--predicate-out` 输出标准 in-toto Statement v1 信封 + GreenGate verification predicate
 （`https://greengate.dev/attestation/verification/v1`），不自定义信封。签名应由 trusted verify job
 用 cosign/其他 signer 完成，而不是在 agent 运行的 runner 上签。
+
+### 设为 required Check
+
+在 GitHub branch protection 或 Rulesets 中，把 status check 设为：
+
+```text
+GreenGate / verification
+```
+
+语义：
+
+- `allow` → `success`
+- `approval_required` → `action_required`
+- `block` → `failure`
+- `inconclusive` → `action_required`（绝不 success/neutral/skipped）
+
+Check 由 GreenGate App 写入；不要用仓库的 `GITHUB_TOKEN`，否则无法稳定设为 required。
 
 配置：
 

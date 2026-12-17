@@ -70,3 +70,37 @@ def test_workflow_jobs_are_paginated():
     jobs = client.get_workflow_jobs(1)
     assert len(jobs) == 101
     assert calls["n"] == 2
+
+
+def test_upsert_check_run_updates_existing():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url)))
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "check_runs": [
+                        {"id": 7, "name": "GreenGate / verification"},
+                        {"id": 8, "name": "other"},
+                    ]
+                },
+            )
+        if request.method == "PATCH":
+            return httpx.Response(200, json={"id": 7, "conclusion": "success"})
+        return httpx.Response(500)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = GitHubClient("token", repository="acme/demo", http=http)
+    result = client.upsert_check_run(
+        head_sha="abc",
+        name="GreenGate / verification",
+        conclusion="success",
+        title="passed",
+        summary="ok",
+    )
+    assert result["id"] == 7
+    assert seen[0][0] == "GET"
+    assert seen[1][0] == "PATCH"
+    assert seen[1][1].endswith("/check-runs/7")

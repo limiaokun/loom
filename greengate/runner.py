@@ -213,6 +213,13 @@ class Runner:
     def _event(self, run_id: str, kind: str, message: str, **detail: Any) -> None:
         self.store.add_event(run_id, kind, message, detail=detail or None)
 
+    @staticmethod
+    def _upsert_check(client: GitHubClient, **kwargs: Any) -> Any:
+        upsert = getattr(client, "upsert_check_run", None)
+        if callable(upsert):
+            return upsert(**kwargs)
+        return client.create_check_run(**kwargs)
+
     def process(self, run_id: str) -> RunRecord | None:
         record = self.store.get_run(run_id)
         if record is None:
@@ -598,13 +605,14 @@ class Runner:
                     )
                     if record.sha:
                         try:
-                            client.create_check_run(
+                            self._upsert_check(
+                                client,
                                 head_sha=record.sha,
                                 name="GreenGate / verification",
                                 conclusion=(
                                     "failure"
                                     if verification_result.verdict == "block"
-                                    else "neutral"
+                                    else "action_required"
                                 ),
                                 title="Counterfactual verification did not pass",
                                 summary="; ".join(verification_result.reasons)[:1000],
@@ -700,9 +708,10 @@ class Runner:
                 self._event(record.id, "approval_required", "high-risk path requires approval")
                 if record.sha:
                     try:
-                        client.create_check_run(
+                        self._upsert_check(
+                            client,
                             head_sha=record.sha,
-                            name="GreenGate / approval required",
+                            name="GreenGate / verification",
                             conclusion="action_required",
                             title="Patch waiting for approval",
                             summary=(
@@ -887,6 +896,31 @@ class Runner:
                         "pr_lookup_failed",
                         f"could not look up existing PR: {type(exc).__name__}: {exc}",
                     )
+            verification_meta = (evidence.metadata or {}).get("verification") or {}
+            verification_verdict = verification_meta.get("verdict") or "disabled"
+            if self.settings.verification_enabled and verification_verdict == "allow":
+                check_conclusion = "success"
+                check_title = "Counterfactual verification passed"
+            else:
+                check_conclusion = "neutral"
+                check_title = "Patch ready for human review"
+            self._upsert_check(
+                client,
+                head_sha=head_sha or record.sha or "",
+                name="GreenGate / verification",
+                conclusion=check_conclusion,
+                title=check_title,
+                summary=(
+                    f"Failure class: {assessment.failure_class.value}. "
+                    f"Verification: {verification_verdict}. Tests: {evidence.test_status}."
+                ),
+            )
+            self._event(
+                record.id,
+                "verification_check",
+                f"check {check_conclusion}",
+                head_sha=head_sha,
+            )
             if pr is not None:
                 self._event(record.id, "pr_reused", f"reusing open PR {pr.get('html_url')}")
             else:
@@ -897,17 +931,6 @@ class Runner:
                     body=self._pr_body(evidence, assessment),
                 )
             pr_url = str(pr.get("html_url") or "")
-            client.create_check_run(
-                head_sha=head_sha or record.sha or "",
-                name="GreenGate / CI repair",
-                conclusion="neutral",
-                title="Patch ready for human review",
-                summary=(
-                    f"Failure class: {assessment.failure_class.value}. "
-                    f"Tests: {evidence.test_status}. Draft PR: {pr_url or 'created'}"
-                ),
-                details_url=pr_url or None,
-            )
             final_evidence = replace(
                 evidence,
                 draft_pr_url=pr_url or None,

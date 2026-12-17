@@ -114,6 +114,12 @@ uv run greengate verify-patch \
 `--predicate-out` 产出 in-toto Statement v1 + GreenGate predicate。签名由 trusted verify job
 （cosign keyless 等）负责，不要在不可信的 agent job 里签。
 
+### required Check
+
+在 branch protection / Rulesets 中把 `GreenGate / verification` 设为 required status check。
+GreenGate App 必须拥有 `checks: write`。Check 语义：allow→success，approval→action_required，
+block→failure，inconclusive→action_required；同名 Check 会幂等更新，不会堆叠。
+
 ## 4. 沙箱
 
 默认 `GREENGATE_SANDBOX_POLICY=required`：Docker 不可用时直接返回 `sandbox_unavailable`，不会静默在宿主机执行。

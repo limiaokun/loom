@@ -195,6 +195,42 @@ class GitHubClient:
             body["details_url"] = details_url
         return self._request("POST", f"/repos/{self.repository}/check-runs", json=body).json()
 
+    def upsert_check_run(
+        self,
+        *,
+        head_sha: str,
+        name: str,
+        conclusion: str,
+        title: str,
+        summary: str,
+        details_url: str | None = None,
+    ) -> dict[str, Any]:
+        """Update the latest check with this name, or create it if absent."""
+        existing = self._request(
+            "GET",
+            f"/repos/{self.repository}/commits/{head_sha}/check-runs",
+            params={"check_name": name, "filter": "all", "per_page": 100},
+        ).json()
+        body: dict[str, Any] = {
+            "status": "completed",
+            "conclusion": conclusion,
+            "output": {"title": title, "summary": summary},
+        }
+        if details_url:
+            body["details_url"] = details_url
+        runs = existing.get("check_runs") if isinstance(existing, dict) else None
+        if isinstance(runs, list):
+            for run in runs:
+                if isinstance(run, dict) and run.get("name") == name and run.get("id"):
+                    return self._request(
+                        "PATCH",
+                        f"/repos/{self.repository}/check-runs/{run['id']}",
+                        json=body,
+                    ).json()
+        body["name"] = name
+        body["head_sha"] = head_sha
+        return self._request("POST", f"/repos/{self.repository}/check-runs", json=body).json()
+
     def find_open_pull_request(self, *, head: str, base: str) -> dict[str, Any] | None:
         owner = self.repository.split("/", 1)[0]
         response = self._request(
