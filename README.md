@@ -85,7 +85,8 @@ uv run ruff check .
 ## 反事实验证
 
 Agent 出 patch **之前**，GreenGate 先在 base 上跑 baseline。失败不可复现就直接
-`verification_inconclusive`，不消耗 Agent。可复现才进入 Agent，出 patch 后重置到 base，执行完整反事实验证：
+`verification_inconclusive`，不消耗 Agent；如果 baseline 有 pass 有 fail，判定 flaky 并请求 GitHub
+rerun，同样不烧 Agent。可复现才进入 Agent，出 patch 后重置到 base，执行完整反事实验证：
 
 ```bash
 uv run greengate verify-patch \

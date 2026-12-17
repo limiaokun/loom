@@ -509,75 +509,83 @@ class Runner:
             prechecked_baseline: list[CommandRun] | None = None
             if self.settings.verification_enabled:
                 prechecked_baseline = []
-                for index in range(effective_verification_runs):
-                    baseline_run = _verify_run(effective_test, repo_dir)
-                    prechecked_baseline.append(baseline_run)
-                    if baseline_run.status != "failed":
-                        reasons = [
-                            f"baseline run {index + 1}/{effective_verification_runs} "
-                            f"was {baseline_run.status}; failure is not deterministic"
-                        ]
-                        preflight = VerificationResult(
-                            verdict="inconclusive",
-                            reasons=reasons,
-                            baseline=prechecked_baseline,
-                            test_command=effective_test,
-                            runs=effective_verification_runs,
-                            negative_runs=effective_negative_runs,
-                        )
-                        preflight_statement = build_statement(
-                            repo_dir,
-                            preflight,
-                            repository=record.repository,
-                            base_sha=base_sha,
-                        )
-                        preflight_payload = preflight.to_dict()
-                        preflight_payload["git_transport"] = transport
-                        preflight_payload["base_sha"] = base_sha
-                        preflight_payload["predicate"] = preflight_statement
-                        preflight_payload["predicate_digest"] = statement_digest(
-                            preflight_statement
-                        )
-                        evidence = self._evidence(
-                            record,
-                            assessment,
-                            logs=logs,
-                            test_status="failed",
-                            test_output=baseline_run.output,
-                            sandbox_mode=sandbox.mode,
-                            test_command=effective_test,
-                            verification=preflight_payload,
-                        )
-                        if record.sha:
-                            try:
-                                self._upsert_check(
-                                    client,
-                                    head_sha=record.sha,
-                                    name="GreenGate / verification",
-                                    conclusion="action_required",
-                                    title="Failure did not reproduce before the Agent",
-                                    summary="; ".join(reasons)[:1000],
-                                )
-                            except Exception as exc:  # noqa: BLE001
-                                self._event(
-                                    record.id,
-                                    "verification_check_failed",
-                                    f"could not create Check Run: {type(exc).__name__}: {exc}",
-                                )
-                        self._event(
-                            record.id,
-                            "verification_preflight_failed",
-                            reasons[0],
-                        )
-                        return (
-                            self.store.update_assessment(
-                                record.id,
-                                assessment,
-                                evidence=evidence.to_dict(),
-                                status="verification_inconclusive",
+                for _ in range(effective_verification_runs):
+                    prechecked_baseline.append(_verify_run(effective_test, repo_dir))
+                statuses = [run.status for run in prechecked_baseline]
+                if not all(status == "failed" for status in statuses):
+                    passed = statuses.count("passed")
+                    failed = statuses.count("failed")
+                    flaky = passed > 0 and failed > 0
+                    reasons = [f"baseline was not deterministic: {passed} passed, {failed} failed"]
+                    status = "verification_inconclusive"
+                    if flaky and self.settings.rerun_flaky:
+                        try:
+                            client.rerun_failed_jobs(record.workflow_run_id)
+                            status = "rerun_requested"
+                            reasons.append("flaky baseline; requested GitHub rerun")
+                        except Exception as exc:  # noqa: BLE001
+                            reasons.append(f"flaky baseline; rerun failed: {type(exc).__name__}")
+                    preflight = VerificationResult(
+                        verdict="inconclusive",
+                        reasons=reasons,
+                        baseline=prechecked_baseline,
+                        test_command=effective_test,
+                        runs=effective_verification_runs,
+                        negative_runs=effective_negative_runs,
+                    )
+                    preflight_statement = build_statement(
+                        repo_dir,
+                        preflight,
+                        repository=record.repository,
+                        base_sha=base_sha,
+                    )
+                    preflight_payload = preflight.to_dict()
+                    preflight_payload["git_transport"] = transport
+                    preflight_payload["base_sha"] = base_sha
+                    preflight_payload["flaky"] = flaky
+                    preflight_payload["predicate"] = preflight_statement
+                    preflight_payload["predicate_digest"] = statement_digest(preflight_statement)
+                    evidence = self._evidence(
+                        record,
+                        assessment,
+                        logs=logs,
+                        test_status="failed",
+                        test_output=prechecked_baseline[-1].output,
+                        sandbox_mode=sandbox.mode,
+                        test_command=effective_test,
+                        verification=preflight_payload,
+                    )
+                    if record.sha:
+                        try:
+                            self._upsert_check(
+                                client,
+                                head_sha=record.sha,
+                                name="GreenGate / verification",
+                                conclusion="action_required",
+                                title="Failure is not deterministic",
+                                details_url=self._details_url(record),
+                                summary="; ".join(reasons)[:1000],
                             )
-                            or record
+                        except Exception as exc:  # noqa: BLE001
+                            self._event(
+                                record.id,
+                                "verification_check_failed",
+                                f"could not create Check Run: {type(exc).__name__}: {exc}",
+                            )
+                    self._event(
+                        record.id,
+                        "verification_preflight_failed",
+                        reasons[0],
+                    )
+                    return (
+                        self.store.update_assessment(
+                            record.id,
+                            assessment,
+                            evidence=evidence.to_dict(),
+                            status=status,
                         )
+                        or record
+                    )
                 _git(["reset", "--hard", reset_sha], repo_dir, env=env_git)
                 _git(["clean", "-fd"], repo_dir, env=env_git)
 

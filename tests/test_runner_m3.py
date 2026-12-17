@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -610,3 +611,41 @@ def test_runner_skips_agent_when_failure_does_not_reproduce(tmp_path: Path) -> N
     assert fake.pr_calls == []
     assert fake.check_calls[0]["conclusion"] == "action_required"
     assert updated.evidence["metadata"]["verification"]["verdict"] == "inconclusive"
+
+
+def test_flaky_baseline_requests_rerun_without_agent(tmp_path: Path) -> None:
+    remote = _remote_with_files(
+        tmp_path,
+        {
+            "toggle.py": (
+                "from pathlib import Path\n"
+                "p = Path('toggle.txt')\n"
+                "n = int(p.read_text()) if p.exists() else 0\n"
+                "p.write_text(str(n + 1))\n"
+                "raise SystemExit(0 if n >= 1 else 1)\n"
+            )
+        },
+    )
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    called = []
+
+    def _agent(config, *, repo_dir, prompt):
+        called.append(True)
+        raise AssertionError("agent must not run for a flaky baseline")
+
+    runner = _runner(
+        store,
+        fake,
+        _agent,
+        test_command=f"{sys.executable} toggle.py",
+        verification_enabled=True,
+        verification_runs=2,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "rerun_requested"
+    assert fake.reruns == 1
+    assert called == []
+    assert updated.evidence["metadata"]["verification"]["flaky"] is True
