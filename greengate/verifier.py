@@ -210,6 +210,7 @@ def verify_patch(
     allow_test_changes: bool = False,
     env: dict[str, str] | None = None,
     command_runner: Callable[[str, Path], CommandRun] | None = None,
+    baseline_runs: list[CommandRun] | None = None,
 ) -> VerificationResult:
     """Run the full counterfactual verification and return a verdict."""
     started = time.monotonic()
@@ -267,14 +268,24 @@ def verify_patch(
         )
         return result("block")
 
-    for index in range(runs):
-        baseline.append(run_tests())
-        if baseline[-1].status != "failed":
-            reasons.append(
-                f"baseline run {index + 1}/{runs} was {baseline[-1].status}; "
-                "failure is not deterministic"
-            )
+    if baseline_runs is not None:
+        baseline.extend(baseline_runs)
+        if not baseline:
+            reasons.append("baseline was not provided")
             return result("inconclusive")
+        if any(run.status != "failed" for run in baseline):
+            reasons.append("precomputed baseline contains a non-failing run")
+            return result("inconclusive")
+        runs = len(baseline)
+    else:
+        for index in range(runs):
+            baseline.append(run_tests())
+            if baseline[-1].status != "failed":
+                reasons.append(
+                    f"baseline run {index + 1}/{runs} was {baseline[-1].status}; "
+                    "failure is not deterministic"
+                )
+                return result("inconclusive")
 
     fd, patch_name = tempfile.mkstemp(prefix="greengate-", suffix=".patch")
     os.close(fd)

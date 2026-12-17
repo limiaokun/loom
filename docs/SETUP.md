@@ -91,7 +91,8 @@ paths:
 
 ### 反事实验证
 
-默认开启。Agent 出 patch 后，GreenGate 会重置到 base，执行：
+默认开启。Agent 出 patch **之前**先跑 baseline；如果失败不可复现，直接
+`verification_inconclusive`，不调用 Agent。可复现才进入 Agent，出 patch 后重置到 base，执行：
 
 - baseline：测试命令连续失败 `GREENGATE_VERIFY_RUNS` 次
 - patched：打补丁后连续通过 `GREENGATE_VERIFY_RUNS` 次

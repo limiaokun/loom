@@ -26,7 +26,7 @@ from greengate.sandbox import (
     stricter_policy,
 )
 from greengate.store import RunRecord, RunStore
-from greengate.verifier import CommandRun, verify_patch
+from greengate.verifier import CommandRun, VerificationResult, verify_patch
 
 _FAILED_JOB_CONCLUSIONS = {"failure", "timed_out"}
 _TERMINAL_STATUSES = frozenset({"pr_opened", "approval_required", "approved", "resolved"})
@@ -460,6 +460,82 @@ class Runner:
                     "loaded .greengate.yml",
                     overrides=repo_config.metadata,
                 )
+
+            test_env = _sanitized_test_env(dict(os.environ), self.settings.env_allowlist)
+
+            def _verify_run(command: str, cwd: Path) -> CommandRun:
+                status, output, code = _run_test(
+                    command,
+                    cwd,
+                    test_env,
+                    sandbox=sandbox,
+                    image=self.settings.sandbox_image,
+                    network=self.settings.sandbox_network,
+                )
+                return CommandRun(status=status, exit_code=code, output=output, duration_ms=0)
+
+            prechecked_baseline: list[CommandRun] | None = None
+            if self.settings.verification_enabled:
+                prechecked_baseline = []
+                for index in range(effective_verification_runs):
+                    baseline_run = _verify_run(effective_test, repo_dir)
+                    prechecked_baseline.append(baseline_run)
+                    if baseline_run.status != "failed":
+                        reasons = [
+                            f"baseline run {index + 1}/{effective_verification_runs} "
+                            f"was {baseline_run.status}; failure is not deterministic"
+                        ]
+                        preflight = VerificationResult(
+                            verdict="inconclusive",
+                            reasons=reasons,
+                            baseline=prechecked_baseline,
+                            test_command=effective_test,
+                            runs=effective_verification_runs,
+                            negative_runs=effective_negative_runs,
+                        )
+                        evidence = self._evidence(
+                            record,
+                            assessment,
+                            logs=logs,
+                            test_status="failed",
+                            test_output=baseline_run.output,
+                            sandbox_mode=sandbox.mode,
+                            test_command=effective_test,
+                            verification=preflight.to_dict(),
+                        )
+                        if record.sha:
+                            try:
+                                self._upsert_check(
+                                    client,
+                                    head_sha=record.sha,
+                                    name="GreenGate / verification",
+                                    conclusion="action_required",
+                                    title="Failure did not reproduce before the Agent",
+                                    summary="; ".join(reasons)[:1000],
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                self._event(
+                                    record.id,
+                                    "verification_check_failed",
+                                    f"could not create Check Run: {type(exc).__name__}: {exc}",
+                                )
+                        self._event(
+                            record.id,
+                            "verification_preflight_failed",
+                            reasons[0],
+                        )
+                        return (
+                            self.store.update_assessment(
+                                record.id,
+                                assessment,
+                                evidence=evidence.to_dict(),
+                                status="verification_inconclusive",
+                            )
+                            or record
+                        )
+                _git(["reset", "--hard", base_sha], repo_dir, env=env_git)
+                _git(["clean", "-fd"], repo_dir, env=env_git)
+
             prompt = self._prompt(record, logs, assessment)
             agent_config = AgentConfig(
                 backend=self.settings.agent_backend,
@@ -560,23 +636,10 @@ class Runner:
                     or record
                 )
 
-            test_env = _sanitized_test_env(dict(os.environ), self.settings.env_allowlist)
             verification: dict[str, Any] | None = None
             if self.settings.verification_enabled:
                 _git(["reset", "--hard", base_sha], repo_dir, env=env_git)
                 _git(["clean", "-fd"], repo_dir, env=env_git)
-
-                def _verify_run(command: str, cwd: Path) -> CommandRun:
-                    status, output, code = _run_test(
-                        command,
-                        cwd,
-                        test_env,
-                        sandbox=sandbox,
-                        image=self.settings.sandbox_image,
-                        network=self.settings.sandbox_network,
-                    )
-                    return CommandRun(status=status, exit_code=code, output=output, duration_ms=0)
-
                 verification_result = verify_patch(
                     repo_dir,
                     outcome.patch,
@@ -587,6 +650,7 @@ class Runner:
                     allow_test_changes=effective_allow_test_changes,
                     env=test_env,
                     command_runner=_verify_run,
+                    baseline_runs=prechecked_baseline,
                 )
                 verification = verification_result.to_dict()
                 test_status = "passed" if verification_result.allowed else "failed"

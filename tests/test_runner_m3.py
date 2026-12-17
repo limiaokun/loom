@@ -578,3 +578,31 @@ def test_repo_config_cannot_enable_test_changes_when_global_denies(tmp_path: Pat
         finding["rule"]
         for finding in updated.evidence["metadata"]["verification"]["test_integrity"]["findings"]
     }
+
+
+def test_runner_skips_agent_when_failure_does_not_reproduce(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    called = []
+
+    def _agent(config, *, repo_dir, prompt):
+        called.append(True)
+        raise AssertionError("agent must not run when baseline is green")
+
+    runner = _runner(
+        store,
+        fake,
+        _agent,
+        test_command="true",
+        verification_enabled=True,
+        verification_runs=1,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "verification_inconclusive"
+    assert called == []
+    assert fake.pr_calls == []
+    assert fake.check_calls[0]["conclusion"] == "action_required"
+    assert updated.evidence["metadata"]["verification"]["verdict"] == "inconclusive"
