@@ -33,3 +33,31 @@ def test_sign_statement_requires_cosign(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("greengate.signing.shutil.which", lambda _: None)
     with pytest.raises(SigningError):
         sign_statement_file(statement, tmp_path / "bundle.json")
+
+
+def test_verify_predicate_cli(monkeypatch, tmp_path: Path) -> None:
+    from greengate.cli import main
+
+    statement = tmp_path / "statement.json"
+    statement.write_text("{}", encoding="utf-8")
+    bundle = tmp_path / "bundle.json"
+    bundle.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("greengate.signing.shutil.which", lambda _: "/usr/bin/cosign")
+    monkeypatch.setattr(
+        "greengate.signing.subprocess.run",
+        lambda *args, **kwargs: type(
+            "Completed", (), {"returncode": 0, "stdout": "", "stderr": ""}
+        )(),
+    )
+    assert (
+        main(
+            [
+                "verify-predicate",
+                "--statement",
+                str(statement),
+                "--bundle",
+                str(bundle),
+            ]
+        )
+        == 0
+    )

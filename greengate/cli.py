@@ -406,6 +406,24 @@ def _export_corpus(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_predicate(args: argparse.Namespace) -> int:
+    from greengate.signing import SigningError, verify_statement_file
+
+    try:
+        valid = verify_statement_file(
+            Path(args.statement),
+            Path(args.bundle),
+            cosign=args.cosign,
+            certificate_identity=args.identity,
+            certificate_oidc_issuer=args.issuer,
+        )
+    except SigningError as exc:
+        print(f"greengate: {exc}", file=sys.stderr)
+        return 1
+    print("predicate: valid" if valid else "predicate: invalid")
+    return 0 if valid else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -466,6 +484,17 @@ def build_parser() -> argparse.ArgumentParser:
     eval_cmd.add_argument("--days", type=int, default=30)
     eval_cmd.add_argument("--json", dest="json_output", action="store_true")
     eval_cmd.set_defaults(func=_eval)
+
+    verify_predicate = sub.add_parser(
+        "verify-predicate",
+        help="verify a cosign-signed in-toto statement bundle",
+    )
+    verify_predicate.add_argument("--statement", required=True)
+    verify_predicate.add_argument("--bundle", required=True)
+    verify_predicate.add_argument("--cosign", default="cosign")
+    verify_predicate.add_argument("--identity", default=None)
+    verify_predicate.add_argument("--issuer", default=None)
+    verify_predicate.set_defaults(func=_verify_predicate)
 
     corpus = sub.add_parser("export-corpus", help="export opt-in repair corpus JSONL")
     corpus.add_argument("--db", default=None)

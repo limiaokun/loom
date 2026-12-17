@@ -163,6 +163,8 @@ required Check 时的 pivot 入口。
 
 ```bash
 greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json
+greengate verify-predicate --statement verdict.json --bundle verdict.sigstore.json \
+  --identity <expected-identity> --issuer https://token.actions.githubusercontent.com
 ```
 
 不要在 agent/repair job 里给 `id-token: write`。边界和 cosign 验证命令见 `docs/SIGNING.md`；

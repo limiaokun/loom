@@ -47,6 +47,10 @@ cosign verify-blob verdict.json \
   --bundle verdict.sigstore.json \
   --certificate-identity <expected-identity> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# 或使用 GreenGate 包装：
+greengate verify-predicate --statement verdict.json --bundle verdict.sigstore.json \
+  --identity <expected-identity> --issuer https://token.actions.githubusercontent.com
 ```
 
 `greengate verify-patch --predicate-out verdict.json` 只生成 predicate，不签名。
