@@ -138,6 +138,23 @@ GreenGate / verification
 
 Check 由 GreenGate App 写入；不要用仓库的 `GITHUB_TOKEN`，否则无法稳定设为 required。
 
+### Pre-PR gate SDK
+
+客户还没接入 required Check 时，可以在 agent harness 提交前直接调用：
+
+```python
+from greengate.gate import gate_patch, PatchBlocked
+
+try:
+    gate_patch(repo_dir, patch_text, "uv run pytest -q")
+except PatchBlocked as exc:
+    # 把 exc.result.to_dict() 里的 baseline/patched/negative 反例返回给 agent
+    ...
+```
+
+`block` 和 `inconclusive` 都会抛 `PatchBlocked`，不会让补丁进入提交/PR。这是 90 天没有客户愿意设
+required Check 时的 pivot 入口。
+
 ### 签名
 
 `--predicate-out` 只生成 predicate，不签名。签名必须在 trusted job 完成：

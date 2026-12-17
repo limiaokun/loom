@@ -239,3 +239,21 @@ def test_verify_patch_blocks_skip_even_when_test_changes_allowed(tmp_path: Path)
     )
     assert result.verdict == "block"
     assert any("added_skip_or_only" in reason for reason in result.reasons)
+
+
+def test_gate_patch_returns_allow_and_raises_block(tmp_path: Path) -> None:
+    from greengate.gate import PatchBlocked, gate_patch
+
+    repo = _repo(tmp_path)
+    good = _patch(repo, {"app.py": "def answer():\n    return 2\n"})
+    result = gate_patch(repo, good, _test_command(), runs=1, negative_runs=1)
+    assert result.allowed is True
+
+    bad = _patch(repo, {"app.py": "def answer():\n    return 3\n"})
+    try:
+        gate_patch(repo, bad, _test_command(), runs=1, negative_runs=1)
+    except PatchBlocked as exc:
+        assert exc.result.verdict == "block"
+        assert exc.result.reasons
+    else:
+        raise AssertionError("bad patch should be blocked")

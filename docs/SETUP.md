@@ -123,6 +123,11 @@ uv run greengate verify-patch \
 新增 skip/xfail/only、断言净减少、恒真断言、无源码变更的 snapshot。详细规则在
 `greengate/test_integrity.py`。
 
+### Pre-PR gate SDK
+
+未接入 required Check 的客户可以在 agent harness 内调用 `greengate.gate.gate_patch`；block /
+inconclusive 会抛 `PatchBlocked`，携带 baseline/patched/negative 反例。详见 README。
+
 ### 签名
 
 `greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json` 调用
