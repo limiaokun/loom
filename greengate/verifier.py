@@ -127,6 +127,7 @@ def _sanitized_env(env: dict[str, str] | None = None) -> dict[str, str]:
         if any(marker in upper for marker in _SECRET_MARKERS):
             continue
         cleaned[key] = value
+    cleaned["PYTHONDONTWRITEBYTECODE"] = "1"
     return cleaned
 
 
