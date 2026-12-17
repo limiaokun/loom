@@ -104,6 +104,23 @@ Linux Multica daemon 在工具调用结束时会被清理，跨调用长任务�
 `daemon restarted while task was in flight`。生产环境需在持久机器运行
 `multica daemon autostart enable`；本轮最终验收用真实 DSH headless 完成。
 
+## MCP 工具接入
+
+GreenGate 以 stdio MCP server 注册为 workspace library `greengate`（id
+`4a62ad3b-1d2e-4d44-a425-867e27dca609`），已绑定到 Codex / DSH Agent：
+
+- `greengate_verify_patch`：对 clean repo + patch 做 baseline/patched/negative/test integrity
+- `greengate_verify_pr`：对已有 GitHub PR 做反事实验证，可选写 `GreenGate / verification`
+
+启动命令：
+
+```bash
+greengate mcp
+```
+
+Agent 在任务里可以直接调用该 MCP 工具，而不是只在 issue 里引用 GreenGate 结论。Claude Desktop
+runtime 在 Windows，访问不到 Linux 沙箱路径，暂未绑定。
+
 ## 触发方式
 
 ```bash

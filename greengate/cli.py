@@ -424,6 +424,12 @@ def _verify_predicate(args: argparse.Namespace) -> int:
     return 0 if valid else 2
 
 
+def _mcp(_args: argparse.Namespace) -> int:
+    from greengate.mcp_server import serve_stdio
+
+    return serve_stdio()
+
+
 def _verify_pr(args: argparse.Namespace) -> int:
     from greengate.github import client_for_repository
     from greengate.pr_verify import verify_pull_request
@@ -559,6 +565,9 @@ def build_parser() -> argparse.ArgumentParser:
     corpus.add_argument("--out", required=True)
     corpus.add_argument("--days", type=int, default=30)
     corpus.set_defaults(func=_export_corpus)
+
+    mcp = sub.add_parser("mcp", help="run the GreenGate stdio MCP server")
+    mcp.set_defaults(func=_mcp)
 
     return parser
 

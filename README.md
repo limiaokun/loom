@@ -39,6 +39,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 审批令牌：可用 `GREENGATE_APPROVAL_TOKEN` 保护 approve/reject API
 - Evidence Bundle（失败签名、patch sha256、测试摘要、策略结论、成本/耗时）
 - 推送 `greengate/ci-*` 分支、创建 **Draft PR** 与 Check Run
+- MCP server：`greengate mcp` 暴露 `greengate_verify_patch` / `greengate_verify_pr`，可供 Codex/Claude/DSH 直接调用
 - SQLite 运行记录、FastAPI API、极简 Runs 控制台、审批 API、`greengate doctor`
 - 单元测试
 
