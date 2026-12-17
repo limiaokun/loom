@@ -221,6 +221,11 @@
         box-shadow: 0 8px 24px rgb(0 0 0 / 18%); opacity: 0; transition: opacity 140ms; pointer-events: none;
       }
       .toast.show { opacity: 1; }
+      .verification-box { padding: 0 14px 12px; }
+      .verification-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .verification-cell { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fbfbf9; }
+      .verification-cell .k { color: var(--muted); font-size: 10.5px; margin-bottom: 4px; }
+      .verification-reasons { margin: 8px 0 0; padding-left: 16px; color: var(--muted); font-size: 11px; }
       .usage-chart { display: flex; align-items: flex-end; gap: 4px; height: 132px; padding: 14px 16px 10px; }
       .usage-bar { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
       .usage-bar .bar { width: 100%; max-width: 22px; background: var(--green); border-radius: 3px 3px 0 0; min-height: 2px; opacity: .85; }
@@ -385,6 +390,13 @@
           const url = new URL(value, location.origin);
           return ['http:', 'https:'].includes(url.protocol) ? url.href : '#';
         } catch { return '#'; }
+      }
+      function runPills(runs) {
+        if (!runs || !runs.length) return '<span class="faint">—</span>';
+        return runs.map((run) => {
+          const tone = run.status === 'passed' ? 'green' : run.status === 'failed' ? 'red' : 'amber';
+          return pill(run.status, tone);
+        }).join(' ');
       }
       function dotClass(run) {
         if (['pr_opened', 'verified', 'approved', 'resolved'].includes(run.status)) return 'green';
@@ -780,6 +792,16 @@
                     <div class="kv"><div class="k">反事实验证</div><div class="v">${esc(verification.verdict || '—')}${verification.baseline ? ` · ${verification.baseline.length}/${verification.patched ? verification.patched.length : 0}/${verification.negative ? verification.negative.length : 0}` : ''}</div></div>
                     <div class="kv"><div class="k">Draft PR</div><div class="v">${ev.draft_pr_url ? `<a href="${esc(ev.draft_pr_url)}" target="_blank" rel="noreferrer" style="color:var(--blue)">${esc(ev.draft_pr_url)}</a>` : '—'}</div></div>
                   </div>
+                  ${verification.verdict ? `
+                  <div class="verification-box">
+                    <div class="verification-grid">
+                      <div class="verification-cell"><div class="k">Baseline</div>${runPills(verification.baseline)}</div>
+                      <div class="verification-cell"><div class="k">Patched</div>${runPills(verification.patched)}</div>
+                      <div class="verification-cell"><div class="k">Negative control</div>${runPills(verification.negative)}</div>
+                    </div>
+                    ${verification.reasons && verification.reasons.length ? `<ul class="verification-reasons">${verification.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+                    ${((verification.test_integrity || {}).findings || []).length ? `<div class="notice ${verification.test_integrity.blocked ? 'error' : 'warn'}">${verification.test_integrity.findings.map((f) => esc(f.rule + ' · ' + f.path)).join('；')}</div>` : ''}
+                  </div>` : ''}
                   <details style="padding:0 14px 12px">
                     <summary class="muted" style="cursor:pointer;font-size:11.5px">查看原始 Evidence JSON</summary>
                     <pre class="code" style="margin-top:8px;border:1px solid var(--border);border-radius:8px">${esc(JSON.stringify(ev, null, 2))}</pre>
