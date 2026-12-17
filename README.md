@@ -146,7 +146,8 @@ GREENGATE_TEST_COMMAND=uv run pytest -q
 ```
 
 只处理同仓库 PR（fork PR 跳过），默认关闭；打开后 opened/synchronize/reopened/ready_for_review 会自动
-验证并 upsert Check。
+验证并 upsert Check。测试命令优先从 base 分支的 `.greengate.yml` 读取，全局 `GREENGATE_TEST_COMMAND`
+只作 fallback；`.greengate.yml` 的 verification runs/negative/allow_test_changes 同样会收紧 PR 验证。
 
 ### 设为 required Check
 

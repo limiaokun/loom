@@ -6,6 +6,7 @@ fetched through the Actions API; Draft PRs and Check Runs stay draft/human-gated
 
 from __future__ import annotations
 
+import base64
 import os
 import time
 from collections.abc import Callable
@@ -164,6 +165,24 @@ class GitHubClient:
 
     def get_repo(self) -> dict[str, Any]:
         return self._request("GET", f"/repos/{self.repository}").json()
+
+    def get_file_text(self, path: str, ref: str) -> str | None:
+        try:
+            data = self._request(
+                "GET",
+                f"/repos/{self.repository}/contents/{path}",
+                params={"ref": ref},
+            ).json()
+        except RuntimeError as exc:
+            if "-> 404" in str(exc):
+                return None
+            raise
+        if not isinstance(data, dict) or data.get("encoding") != "base64":
+            return None
+        try:
+            return base64.b64decode(data.get("content") or "").decode("utf-8", errors="replace")
+        except (ValueError, TypeError):
+            return None
 
     def get_pull_request(self, number: int) -> dict[str, Any]:
         return self._request("GET", f"/repos/{self.repository}/pulls/{number}").json()

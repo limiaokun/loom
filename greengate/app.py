@@ -263,7 +263,7 @@ def create_app(
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="invalid_payload")
         if event == "pull_request":
-            if not settings.auto_verify_pr or not settings.test_command.strip():
+            if not settings.auto_verify_pr:
                 return JSONResponse(
                     {"ok": True, "ignored": True, "reason": "pr_verification_disabled"},
                     status_code=202,

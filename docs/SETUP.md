@@ -170,7 +170,8 @@ GREENGATE_AUTO_VERIFY_PR=1
 GREENGATE_TEST_COMMAND=uv run pytest -q
 ```
 
-默认关闭；只处理同仓库 PR，fork PR 直接跳过（避免把不可信 fork 代码自动执行）。
+默认关闭；只处理同仓库 PR，fork PR 直接跳过（避免把不可信 fork 代码自动执行）。测试命令和验证参数
+优先从 base 分支 `.greengate.yml` 读取，全局 `GREENGATE_TEST_COMMAND` 作为 fallback。
 
 ### required Check
 
