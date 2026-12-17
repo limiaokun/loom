@@ -138,6 +138,16 @@ greengate verify-pr \
 它拉 PR diff，在 base commit 上跑 baseline/patch/negative/test integrity；`--check` 会把结论写到 PR head
 的 `GreenGate / verification`。真实 PR #23 已验证 allow。
 
+也可以让 webhook 自动做：
+
+```env
+GREENGATE_AUTO_VERIFY_PR=1
+GREENGATE_TEST_COMMAND=uv run pytest -q
+```
+
+只处理同仓库 PR（fork PR 跳过），默认关闭；打开后 opened/synchronize/reopened/ready_for_review 会自动
+验证并 upsert Check。
+
 ### 设为 required Check
 
 在 GitHub branch protection 或 Rulesets 中，把 status check 设为：

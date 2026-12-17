@@ -163,6 +163,15 @@ greengate verify-pr --repo owner/repo --pr 23 --test-command "uv run pytest -q" 
 用 GitHub PR diff 在 base commit 上做反事实验证；`--check` 写 `GreenGate / verification`。适合把
 GreenGate 作为任意 Agent/人类 PR 的 independent gate。
 
+webhook 自动模式：
+
+```env
+GREENGATE_AUTO_VERIFY_PR=1
+GREENGATE_TEST_COMMAND=uv run pytest -q
+```
+
+默认关闭；只处理同仓库 PR，fork PR 直接跳过（避免把不可信 fork 代码自动执行）。
+
 ### required Check
 
 在 branch protection / Rulesets 中把 `GreenGate / verification` 设为 required status check。

@@ -18,7 +18,9 @@ from greengate import __version__
 from greengate.classify import classify_failure
 from greengate.eval import build_eval
 from greengate.evidence import build_evidence
+from greengate.github import client_for_repository
 from greengate.models import EvidenceBundle
+from greengate.pr_gate import verify_pr_and_check
 from greengate.predicate import build_statement, statement_digest
 from greengate.runner import Runner, RunSettings
 from greengate.sandbox import docker_available
@@ -56,6 +58,7 @@ class Settings:
     public_url: str = ""
     verify_api_token: str = ""
     verify_roots: tuple[str, ...] = ()
+    auto_verify_pr: bool = False
     sandbox_policy: str = "required"
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
@@ -100,6 +103,8 @@ class Settings:
                 for item in os.getenv("GREENGATE_VERIFY_ROOTS", "").split(",")
                 if item.strip()
             ),
+            auto_verify_pr=os.getenv("GREENGATE_AUTO_VERIFY_PR", "").lower()
+            in {"1", "true", "yes", "on"},
             sandbox_policy=os.getenv("GREENGATE_SANDBOX_POLICY", "required"),
             sandbox_image=os.getenv("GREENGATE_SANDBOX_IMAGE", "greengate-sandbox:latest"),
             sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
@@ -251,14 +256,61 @@ def create_app(
         if not verify_signature(settings.webhook_secret, body, signature):
             raise HTTPException(status_code=401, detail="invalid_signature")
         event = request.headers.get("X-GitHub-Event", "")
-        if event != "workflow_run":
-            return JSONResponse({"ok": True, "ignored": True, "reason": "event"}, status_code=202)
         try:
             payload = json.loads(body.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise HTTPException(status_code=400, detail="invalid_json") from None
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="invalid_payload")
+        if event == "pull_request":
+            if not settings.auto_verify_pr or not settings.test_command.strip():
+                return JSONResponse(
+                    {"ok": True, "ignored": True, "reason": "pr_verification_disabled"},
+                    status_code=202,
+                )
+            action = payload.get("action")
+            if action not in {"opened", "synchronize", "reopened", "ready_for_review"}:
+                return JSONResponse(
+                    {"ok": True, "ignored": True, "reason": "pr_action"},
+                    status_code=202,
+                )
+            pr = payload.get("pull_request")
+            repo = payload.get("repository")
+            repo_name = repo.get("full_name") if isinstance(repo, dict) else None
+            number = pr.get("number") if isinstance(pr, dict) else None
+            head_repo = (pr.get("head") or {}).get("repo") if isinstance(pr, dict) else None
+            head_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+            if not repo_name or not number:
+                raise HTTPException(status_code=400, detail="invalid_pull_request")
+            if (
+                settings.allowed_repositories
+                and str(repo_name).lower() not in settings.allowed_repositories
+            ):
+                return JSONResponse(
+                    {"ok": True, "ignored": True, "reason": "repository_not_allowed"},
+                    status_code=202,
+                )
+            if head_name and str(head_name).lower() != str(repo_name).lower():
+                return JSONResponse(
+                    {"ok": True, "ignored": True, "reason": "fork_pr"},
+                    status_code=202,
+                )
+            background_tasks.add_task(
+                verify_pr_and_check,
+                int(number),
+                client=client_for_repository(str(repo_name)),
+                test_command=settings.test_command,
+                runs=settings.verification_runs,
+                negative_runs=settings.verification_negative_runs,
+                allow_test_changes=settings.allow_test_changes,
+                public_url=settings.public_url,
+            )
+            return JSONResponse(
+                {"ok": True, "queued": True, "pull_request": int(number)},
+                status_code=202,
+            )
+        if event != "workflow_run":
+            return JSONResponse({"ok": True, "ignored": True, "reason": "event"}, status_code=202)
         result = parse_workflow_run_result(payload)
         repo_name = None
         repository_obj = payload.get("repository")
@@ -344,6 +396,7 @@ def create_app(
                 "git_transport": settings.git_transport,
                 "public_url": settings.public_url or None,
                 "verify_api_enabled": bool(settings.verify_api_token and settings.verify_roots),
+                "auto_verify_pr": settings.auto_verify_pr,
                 "sandbox_policy": settings.sandbox_policy,
                 "sandbox_image": settings.sandbox_image,
                 "test_command": settings.test_command or None,

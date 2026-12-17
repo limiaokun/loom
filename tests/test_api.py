@@ -22,12 +22,12 @@ def _client(tmp_path: Path, **overrides) -> TestClient:
     return TestClient(create_app(settings, RunStore(settings.db_path)))
 
 
-def _signed(payload: dict) -> tuple[bytes, dict[str, str]]:
+def _signed(payload: dict, event: str = "workflow_run") -> tuple[bytes, dict[str, str]]:
     body = json.dumps(payload).encode()
     signature = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
     return body, {
         "Content-Type": "application/json",
-        "X-GitHub-Event": "workflow_run",
+        "X-GitHub-Event": event,
         "X-GitHub-Delivery": "delivery-1",
         "X-Hub-Signature-256": signature,
     }
@@ -46,6 +46,18 @@ def _payload() -> dict:
             "head_sha": "abcdef123456",
             "event": "push",
             "actor": {"login": "alice"},
+        },
+    }
+
+
+def _pull_request_payload(action: str = "opened", head_repo: str = "acme/demo") -> dict:
+    return {
+        "action": action,
+        "repository": {"full_name": "acme/demo"},
+        "pull_request": {
+            "number": 7,
+            "head": {"sha": "abc123", "ref": "feature", "repo": {"full_name": head_repo}},
+            "base": {"sha": "def456", "ref": "main"},
         },
     }
 
@@ -402,3 +414,40 @@ def test_eval_endpoint(tmp_path: Path) -> None:
     assert summary["days"] == 30
     assert summary["totals"]["runs"] == 1
     assert "acceptance_rate" in summary["totals"]
+
+
+def test_pr_verification_disabled_by_default(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_pull_request_payload(), "pull_request")
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.status_code == 202
+    assert response.json()["reason"] == "pr_verification_disabled"
+
+
+def test_pr_verification_queues_same_repo_pr(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr("greengate.app.client_for_repository", lambda repo: object())
+    monkeypatch.setattr(
+        "greengate.app.verify_pr_and_check",
+        lambda number, **kwargs: calls.append((number, kwargs)),
+    )
+    client = _client(tmp_path, auto_verify_pr=True, test_command="true")
+    body, headers = _signed(_pull_request_payload(), "pull_request")
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.status_code == 202
+    assert response.json()["queued"] is True
+    assert calls and calls[0][0] == 7
+
+
+def test_pr_verification_skips_forks(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr("greengate.app.client_for_repository", lambda repo: object())
+    monkeypatch.setattr(
+        "greengate.app.verify_pr_and_check",
+        lambda number, **kwargs: calls.append(number),
+    )
+    client = _client(tmp_path, auto_verify_pr=True, test_command="true")
+    body, headers = _signed(_pull_request_payload(head_repo="attacker/fork"), "pull_request")
+    response = client.post("/webhook/github", content=body, headers=headers)
+    assert response.json()["reason"] == "fork_pr"
+    assert calls == []
