@@ -392,3 +392,13 @@ def test_predicate_endpoint(tmp_path: Path) -> None:
     response = client.get(f"/api/runs/{run['id']}/predicate")
     assert response.status_code == 200
     assert response.json()["predicateType"].endswith("/verification/v1")
+
+
+def test_eval_endpoint(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    body, headers = _signed(_payload())
+    client.post("/webhook/github", content=body, headers=headers)
+    summary = client.get("/api/eval?days=30").json()
+    assert summary["days"] == 30
+    assert summary["totals"]["runs"] == 1
+    assert "acceptance_rate" in summary["totals"]

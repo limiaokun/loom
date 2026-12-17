@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from greengate import __version__
 from greengate.classify import classify_failure
+from greengate.eval import build_eval
 from greengate.evidence import build_evidence
 from greengate.models import EvidenceBundle
 from greengate.runner import Runner, RunSettings
@@ -338,6 +339,10 @@ def create_app(
     @app.get("/api/usage")
     def usage(days: int = 30) -> dict[str, Any]:
         return build_usage(store, days)
+
+    @app.get("/api/eval")
+    def eval_summary(days: int = 30) -> dict[str, Any]:
+        return build_eval(store, days)
 
     @app.get("/api/runs")
     def list_runs(

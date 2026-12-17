@@ -215,6 +215,8 @@ uv run greengate export-corpus --db .greengate/greengate.sqlite3 --out corpus.js
 | POST | `/api/runs/{id}/retry` | 重新处理运行 |
 | GET | `/api/status` | 配置、分布、Docker 状态 |
 | GET | `/api/usage?days=30` | 运行、PR、token、成本聚合 |
+| GET | `/api/eval?days=30` | verified allow/block、acceptance、test integrity 违规 |
+| GET | `/api/runs/{id}/predicate` | 下载 in-toto statement |
 | GET | `/health` | 进程与数据库健康检查 |
 | GET | `/metrics` | Prometheus 文本指标 |
 

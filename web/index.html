@@ -305,6 +305,7 @@
         total: 0,
         status: null,
         usage: null,
+        evalSummary: null,
         run: null,
         events: [],
         patch: '',
@@ -450,7 +451,12 @@
       }
 
       async function loadUsage() {
-        state.usage = await api('/api/usage?days=30');
+        const [usage, evalSummary] = await Promise.all([
+          api('/api/usage?days=30'),
+          api('/api/eval?days=30'),
+        ]);
+        state.usage = usage;
+        state.evalSummary = evalSummary;
       }
 
       async function loadRun(id) {
@@ -619,6 +625,16 @@
               <div class="kpi"><div class="k">Tokens</div><div class="v">${Number(t.tokens || 0).toLocaleString()}</div><div class="h">Agent 输出解析</div></div>
               <div class="kpi"><div class="k">成本</div><div class="v">$${Number(t.cost_usd || 0).toFixed(2)}</div><div class="h">按单价估算</div></div>
             </div>
+            ${state.evalSummary ? `
+            <div class="panel">
+              <div class="panel-head"><h2>验证效果</h2><span class="hint">最近 ${state.evalSummary.days} 天</span></div>
+              <div class="kpis" style="margin:0;padding:14px 16px">
+                <div class="kpi"><div class="k">已验证 allow</div><div class="v">${state.evalSummary.totals.verified_allow}</div><div class="h">通过反事实验证</div></div>
+                <div class="kpi"><div class="k">已验证 block</div><div class="v">${state.evalSummary.totals.verified_block}</div><div class="h">被验证器拦住</div></div>
+                <div class="kpi"><div class="k">Acceptance</div><div class="v">${Math.round((state.evalSummary.totals.acceptance_rate || 0) * 100)}%</div><div class="h">allow / (allow+block)</div></div>
+                <div class="kpi"><div class="k">Test integrity 违规</div><div class="v">${state.evalSummary.totals.test_integrity_violations}</div><div class="h">尝试删测/弱化断言</div></div>
+              </div>
+            </div>` : ''}
             <div class="panel">
               <div class="panel-head"><h2>每日运行</h2><span class="hint">最近 ${u.days} 天</span></div>
               <div class="usage-chart">${bars}</div>
