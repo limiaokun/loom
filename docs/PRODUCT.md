@@ -72,3 +72,5 @@ workflow_run failed
 2. **M2**：GitHub App 日志拉取、Codex/Claude 执行、沙箱、Draft PR。
 3. **M3**：flake rerun、审批、Check Run、成本账本。
 4. **M4**：安装包、doctor、真实仓库试点。
+
+方向辩论与取舍见 `docs/DIRECTION.md`。
