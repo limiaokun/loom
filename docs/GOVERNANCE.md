@@ -46,11 +46,12 @@ protection 或 Repository Ruleset，至少包含以下设置：
 uv run python scripts/check_workflows_pinned.py
 ```
 
-该脚本扫描 `.github/workflows` 和 `deploy/workflows`，对 `@v4`、`@main`、7 位短 SHA、
-缺少 `@` 的引用等返回非零退出码，并在错误中点名文件和 action。注释行 `#` 和 `run:` 内的
-文本不会误报；本地 action（`./...`）和 `docker://...` 不是 Git action 引用，不按 SHA
-规则检查。当前 CI 尚未自动调用该脚本；在接入 CI 前，修改 workflow 的 PR 必须显式运行并
-保留输出。
+该脚本只检查合法 action 位置：`jobs.<id>.uses`（reusable workflow）和
+`jobs.<id>.steps[].uses`；不会把 `outputs:`/`with:`/`env:` 下同名的 `uses` 当 action。
+对 `@v4`、`@main`、7 位短 SHA、缺少 `@`、空值/非字符串、未 pin 的 reusable workflow
+返回非零退出码，并在错误中点名文件、行号和 action。注释/`run:` 文本不会误报。
+本地 action（`./...`）豁免；`docker://...@sha256:<64-hex>` 允许，`:tag` 视为未 pin。
+CI 已执行 `uv run python scripts/check_workflows_pinned.py`，PR 不通过该检查不得合并。
 
 ## 2. `GreenGate / verification` 的有边界裁决
 
@@ -59,7 +60,12 @@ uv run python scripts/check_workflows_pinned.py
 - `allow` → `success`
 - `approval_required` → `action_required`
 - `block` → `failure`
-- `inconclusive` → `action_required`（绝不 success / neutral / skipped）
+- `inconclusive`（verification enabled）→ `action_required`
+- verification 未启用或未满足 allow 的兼容路径 → `neutral`
+
+`neutral` **不构成 pass**，不得作为唯一 required check；required check 必须同时包含
+GitHub Actions 的 `test`。`GreenGate / verification` 只有在 verification enabled 且
+`allow` 时才是 `success`。
 
 同名 Check 会幂等 upsert，不堆叠多个历史 Check。
 
