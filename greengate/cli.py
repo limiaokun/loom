@@ -41,8 +41,12 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def _doctor(_args: argparse.Namespace) -> int:
-    from greengate.github import load_app_credentials
+def _doctor(args: argparse.Namespace) -> int:
+    from greengate.github import (
+        installation_permissions,
+        load_app_credentials,
+        token_for_repository,
+    )
     from greengate.sandbox import docker_available
 
     checks: list[dict[str, object]] = []
@@ -72,10 +76,14 @@ def _doctor(_args: argparse.Namespace) -> int:
         "cursor-agent": "cursor-agent",
         "deepseek-harness": "dsh",
     }.get(backend)
+    agent_command = (os.getenv("GREENGATE_AGENT_COMMAND") or "").strip()
+    explicit_agent = bool(agent_command) and (
+        Path(agent_command).is_file() or bool(shutil.which(agent_command))
+    )
     checks.append(
         {
             "name": f"agent:{backend}",
-            "ok": bool(exe and shutil.which(exe)),
+            "ok": bool(explicit_agent or (exe and shutil.which(exe))),
             "hint": f"install {exe or backend} and make sure it is logged in",
         }
     )
@@ -86,6 +94,56 @@ def _doctor(_args: argparse.Namespace) -> int:
             "hint": "required when GREENGATE_SANDBOX_POLICY=required",
         }
     )
+    if args.repo:
+        permissions = None
+        try:
+            permissions = installation_permissions(args.repo)
+        except Exception as exc:  # noqa: BLE001
+            checks.append(
+                {
+                    "name": f"github_repo:{args.repo}",
+                    "ok": False,
+                    "hint": f"cannot inspect installation: {type(exc).__name__}: {exc}",
+                }
+            )
+        if permissions is not None:
+            missing = [
+                name
+                for name in ("contents", "pull_requests", "checks")
+                if permissions.get(name) != "write"
+            ]
+            checks.append(
+                {
+                    "name": f"github_permissions:{args.repo}",
+                    "ok": not missing,
+                    "hint": (
+                        "missing write: " + ", ".join(missing)
+                        if missing
+                        else "contents/pull_requests/checks write ready"
+                    ),
+                }
+            )
+        elif permissions is None:
+            try:
+                token_for_repository(args.repo)
+                checks.append(
+                    {
+                        "name": f"github_repo:{args.repo}",
+                        "ok": True,
+                        "hint": (
+                            "token can access repository; verify checks/pull_requests "
+                            "scope manually"
+                        ),
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001
+                checks.append(
+                    {
+                        "name": f"github_repo:{args.repo}",
+                        "ok": False,
+                        "hint": f"repository access failed: {type(exc).__name__}: {exc}",
+                    }
+                )
     checks.append(
         {
             "name": "test_command",
@@ -94,7 +152,7 @@ def _doctor(_args: argparse.Namespace) -> int:
         }
     )
     ok = all(bool(item["ok"]) for item in checks)
-    if _args.json_output:
+    if args.json_output:
         print(json.dumps({"ok": ok, "checks": checks}, ensure_ascii=False, indent=2))
     else:
         for item in checks:
@@ -362,6 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser("doctor", help="check GreenGate configuration and dependencies")
     doctor.add_argument("--json", dest="json_output", action="store_true")
+    doctor.add_argument("--repo", default=None, help="owner/repo to check App permissions")
     doctor.set_defaults(func=_doctor)
 
     demo = sub.add_parser("demo", help="seed a demo database for the dashboard")

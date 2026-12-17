@@ -57,6 +57,23 @@ def load_app_credentials(env: dict[str, str] | None = None) -> AppCredentials | 
     )
 
 
+def installation_permissions(
+    repository: str, env: dict[str, str] | None = None
+) -> dict[str, str] | None:
+    credentials = load_app_credentials(env)
+    if credentials is None:
+        return None
+    auth = Auth.AppAuth(credentials.app_id, credentials.private_key)
+    integration = GithubIntegration(auth=auth)
+    owner, name = repository.split("/", 1)
+    installation = integration.get_repo_installation(owner, name)
+    data = getattr(installation, "raw_data", None) or {}
+    permissions = data.get("permissions")
+    if not isinstance(permissions, dict):
+        return None
+    return {str(key): str(value) for key, value in permissions.items()}
+
+
 def token_for_repository(repository: str, env: dict[str, str] | None = None) -> str:
     source = os.environ if env is None else env
     explicit = (source.get("GREENGATE_GITHUB_TOKEN") or source.get("GITHUB_TOKEN") or "").strip()

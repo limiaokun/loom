@@ -189,7 +189,7 @@ GREENGATE_SANDBOX_POLICY=local
 
 ```bash
 uv sync --dev
-uv run greengate doctor
+uv run greengate doctor --repo owner/repo
 uv run greengate serve --host 127.0.0.1 --port 8790
 ```
 
@@ -274,7 +274,8 @@ uv run ruff check .
 uv run greengate doctor --json
 ```
 
-`doctor` 会检查 webhook secret、GitHub 凭证、Agent 可执行文件、Docker、测试命令。
+`doctor --repo` 还会检查 GitHub App 对目标仓库是否具备 `contents`、`pull_requests`、`checks`
+write 权限；这能提前发现“能拉日志但开不了 PR/写不了 Check”的配置问题。
 
 ## 11. 已知边界
 

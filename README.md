@@ -51,6 +51,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 uv sync --dev
 cp .env.example .env
 # 至少填 GREENGATE_WEBHOOK_SECRET、GitHub 凭证、GREENGATE_TEST_COMMAND
+uv run greengate doctor --repo owner/repo
 uv run greengate serve
 # http://127.0.0.1:8790
 ```
