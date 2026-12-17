@@ -157,6 +157,21 @@ except PatchBlocked as exc:
 `block` 和 `inconclusive` 都会抛 `PatchBlocked`，不会让补丁进入提交/PR。这是 90 天没有客户愿意设
 required Check 时的 pivot 入口。
 
+### Pre-PR HTTP gate
+
+同机 agent harness 也可以走 HTTP；**默认关闭**，必须显式配置 token 和仓库根目录 allowlist：
+
+```env
+GREENGATE_VERIFY_API_TOKEN=<random>
+GREENGATE_VERIFY_ROOTS=/srv/repos,/home/agent/work
+```
+
+```bash
+curl -sS http://127.0.0.1:8790/api/verify   -H "X-GreenGate-Verify-Token: $GREENGATE_VERIFY_API_TOKEN"   -H "Content-Type: application/json"   -d '{"repo_path":"/srv/repos/api","patch":"...","test_command":"uv run pytest -q"}'
+```
+
+这个端点会执行 `test_command`；只应在本机/可信内网使用。未配置 token+roots 时返回 503。
+
 ### 签名
 
 `--predicate-out` 只生成 predicate，不签名。签名必须在 trusted job 完成：
@@ -221,6 +236,7 @@ uv run greengate export-corpus --db .greengate/greengate.sqlite3 --out corpus.js
 | GET | `/api/usage?days=30` | 运行、PR、token、成本聚合 |
 | GET | `/api/eval?days=30` | verified allow/block、acceptance、test integrity 违规 |
 | GET | `/api/runs/{id}/predicate` | 下载 in-toto statement |
+| POST | `/api/verify` | 本机 pre-PR 反事实验证（默认关闭，token + roots） |
 | GET | `/health` | 进程与数据库健康检查 |
 | GET | `/metrics` | Prometheus 文本指标 |
 

@@ -123,6 +123,16 @@ uv run greengate verify-patch \
 新增 skip/xfail/only、断言净减少、恒真断言、无源码变更的 snapshot。详细规则在
 `greengate/test_integrity.py`。
 
+### Pre-PR HTTP gate
+
+```env
+GREENGATE_VERIFY_API_TOKEN=<random>
+GREENGATE_VERIFY_ROOTS=/srv/repos,/home/agent/work
+```
+
+`POST /api/verify` 需要 `X-GreenGate-Verify-Token`，只允许 `repo_path` 位于 roots 下。未配置时 503。
+该端点执行 `test_command`，默认关闭；不要暴露到公网。
+
 ### Pre-PR gate SDK
 
 未接入 required Check 的客户可以在 agent harness 内调用 `greengate.gate.gate_patch`；block /

@@ -19,10 +19,12 @@ from greengate.classify import classify_failure
 from greengate.eval import build_eval
 from greengate.evidence import build_evidence
 from greengate.models import EvidenceBundle
+from greengate.predicate import build_statement, statement_digest
 from greengate.runner import Runner, RunSettings
 from greengate.sandbox import docker_available
 from greengate.store import RunStore
 from greengate.usage import build_usage
+from greengate.verifier import verify_patch
 from greengate.webhook import (
     parse_workflow_run,
     parse_workflow_run_result,
@@ -52,6 +54,8 @@ class Settings:
     agent_clear_proxy: bool = True
     git_transport: str = "auto"
     public_url: str = ""
+    verify_api_token: str = ""
+    verify_roots: tuple[str, ...] = ()
     sandbox_policy: str = "required"
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
@@ -90,6 +94,12 @@ class Settings:
             not in {"0", "false", "no", "off"},
             git_transport=os.getenv("GREENGATE_GIT_TRANSPORT", "auto"),
             public_url=os.getenv("GREENGATE_PUBLIC_URL", ""),
+            verify_api_token=os.getenv("GREENGATE_VERIFY_API_TOKEN", ""),
+            verify_roots=tuple(
+                item.strip()
+                for item in os.getenv("GREENGATE_VERIFY_ROOTS", "").split(",")
+                if item.strip()
+            ),
             sandbox_policy=os.getenv("GREENGATE_SANDBOX_POLICY", "required"),
             sandbox_image=os.getenv("GREENGATE_SANDBOX_IMAGE", "greengate-sandbox:latest"),
             sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
@@ -117,6 +127,15 @@ class Settings:
 class ClassifyRequest(BaseModel):
     logs: str = Field(min_length=1)
     job_name: str | None = None
+
+
+class VerifyRequest(BaseModel):
+    repo_path: str = Field(min_length=1)
+    patch: str = Field(min_length=1)
+    test_command: str | None = None
+    runs: int = Field(default=3, ge=1, le=10)
+    negative_runs: int = Field(default=1, ge=1, le=10)
+    allow_test_changes: bool = False
 
 
 class ApproveRequest(BaseModel):
@@ -324,6 +343,7 @@ def create_app(
                 "agent_model": settings.agent_model or "(default)",
                 "git_transport": settings.git_transport,
                 "public_url": settings.public_url or None,
+                "verify_api_enabled": bool(settings.verify_api_token and settings.verify_roots),
                 "sandbox_policy": settings.sandbox_policy,
                 "sandbox_image": settings.sandbox_image,
                 "test_command": settings.test_command or None,
@@ -524,6 +544,44 @@ def create_app(
         supplied = request.headers.get("X-GreenGate-Approval-Token", "")
         if not hmac.compare_digest(supplied, settings.approval_token):
             raise HTTPException(status_code=401, detail="invalid_approval_token")
+
+    @app.post("/api/verify")
+    def verify_endpoint(payload: VerifyRequest, request: Request) -> dict[str, Any]:
+        if not settings.verify_api_token or not settings.verify_roots:
+            raise HTTPException(status_code=503, detail="verify_api_disabled")
+        supplied = request.headers.get("X-GreenGate-Verify-Token", "")
+        if not hmac.compare_digest(supplied, settings.verify_api_token):
+            raise HTTPException(status_code=401, detail="invalid_verify_token")
+        repo_path = Path(payload.repo_path).expanduser().resolve()
+        allowed = False
+        for root in settings.verify_roots:
+            try:
+                repo_path.relative_to(Path(root).expanduser().resolve())
+                allowed = True
+                break
+            except ValueError:
+                continue
+        if not allowed:
+            raise HTTPException(status_code=403, detail="repo_path_not_allowed")
+        if not repo_path.is_dir():
+            raise HTTPException(status_code=422, detail="repo_path_not_found")
+        test_command = (payload.test_command or settings.test_command).strip()
+        if not test_command:
+            raise HTTPException(status_code=422, detail="test_command_missing")
+        result = verify_patch(
+            repo_path,
+            payload.patch,
+            test_command,
+            runs=payload.runs,
+            negative_runs=payload.negative_runs,
+            allow_test_changes=payload.allow_test_changes,
+        )
+        statement = build_statement(repo_path, result, repository=payload.repo_path)
+        return {
+            "verification": result.to_dict(),
+            "predicate": statement,
+            "predicate_digest": statement_digest(statement),
+        }
 
     @app.post("/api/runs/{run_id}/approve")
     def approve(run_id: str, payload: ApproveRequest, request: Request) -> dict[str, Any]:
