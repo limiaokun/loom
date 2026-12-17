@@ -82,6 +82,8 @@ paths:
 - `max_tokens`：单次运行 token 预算
 - `paths.forbidden`：永不自动发布
 - `paths.review`：进入人工审批
+- `verification.runs` / `negative_runs`：只能高于全局值
+- `verification.allow_test_changes`：只能关闭，不能在全局禁止时打开
 - `skip: true` + `skip_reason`：直接跳过该仓库
 
 配置会从 base 分支读取；YAML 解析失败会返回 `config_invalid`，不会执行 Agent。完整示例见
@@ -113,6 +115,18 @@ uv run greengate verify-patch \
 
 `--predicate-out` 产出 in-toto Statement v1 + GreenGate predicate。签名由 trusted verify job
 （cosign keyless 等）负责，不要在不可信的 agent job 里签。
+
+### Test integrity
+
+默认任何测试文件改动都 block。设置 `GREENGATE_ALLOW_TEST_CHANGES=1` 后仍会阻断：删除测试、
+新增 skip/xfail/only、断言净减少、恒真断言、无源码变更的 snapshot。详细规则在
+`greengate/test_integrity.py`。
+
+### 签名
+
+`greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json` 调用
+cosign `sign-blob`。只在 trusted sign job 使用；agent job 不得有 `id-token: write`。详见
+`docs/SIGNING.md`。
 
 ### required Check
 

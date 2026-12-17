@@ -10,6 +10,13 @@ sandbox: required
 # Per-run token budget. 0 means unlimited. Falls back to GREENGATE_MAX_TOKENS.
 max_tokens: 200000
 
+verification:
+  # Repository config can only tighten these values.
+  runs: 5
+  negative_runs: 2
+  # Can only disable; cannot enable when the global allow_test_changes is false.
+  allow_test_changes: false
+
 # Set skip: true to opt this repository out without changing GreenGate config.
 # skip: true
 # skip_reason: "docs-only repository"

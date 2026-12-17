@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from greengate.test_integrity import TestIntegrityReport, analyze_patch
+
 _SECRET_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 _TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs"}
 _TEST_SUFFIXES = (".test.py", ".spec.py", ".test.ts", ".spec.ts", ".test.js", ".spec.js")
@@ -63,6 +65,7 @@ class VerificationResult:
     patched: list[CommandRun] = field(default_factory=list)
     negative: list[CommandRun] = field(default_factory=list)
     test_files_changed: list[str] = field(default_factory=list)
+    test_integrity: dict[str, Any] = field(default_factory=dict)
     patch_sha256: str = ""
     test_command: str = ""
     runs: int = 3
@@ -82,6 +85,7 @@ class VerificationResult:
             "patched": [run.to_dict() for run in self.patched],
             "negative": [run.to_dict() for run in self.negative],
             "test_files_changed": self.test_files_changed,
+            "test_integrity": self.test_integrity,
             "patch_sha256": self.patch_sha256,
             "test_command": self.test_command,
             "runs": self.runs,
@@ -217,6 +221,7 @@ def verify_patch(
     patched: list[CommandRun] = []
     negative: list[CommandRun] = []
     test_files_changed: list[str] = []
+    integrity: TestIntegrityReport | None = None
 
     def run_tests() -> CommandRun:
         if command_runner is not None:
@@ -231,6 +236,7 @@ def verify_patch(
             patched=patched,
             negative=negative,
             test_files_changed=test_files_changed,
+            test_integrity=(integrity.to_dict() if integrity is not None else {}),
             patch_sha256=patch_sha,
             test_command=test_command,
             runs=runs,
@@ -250,6 +256,16 @@ def verify_patch(
         reasons.append("repository is not clean at base commit")
         return result("inconclusive")
     started_clean = True
+
+    integrity = analyze_patch(patch_text, allow_test_changes=allow_test_changes)
+    test_files_changed = integrity.test_files_changed
+    if integrity.blocked:
+        reasons.extend(
+            f"test integrity: {finding['rule']} ({finding['path']})"
+            for finding in integrity.findings
+            if finding.get("severity") == "block"
+        )
+        return result("block")
 
     for index in range(runs):
         baseline.append(run_tests())

@@ -85,7 +85,7 @@ def test_verify_patch_blocks_test_weakening(tmp_path: Path) -> None:
 
     assert result.verdict == "block"
     assert "test_app.py" in result.test_files_changed
-    assert any("test files" in reason for reason in result.reasons)
+    assert any("test integrity" in reason for reason in result.reasons)
 
 
 def test_verify_patch_blocks_non_fix(tmp_path: Path) -> None:
@@ -198,3 +198,44 @@ def test_verify_patch_cli_writes_predicate(tmp_path: Path, capsys) -> None:
     output = capsys.readouterr().out
     assert '"predicate_digest"' in output
     assert out_path.is_file()
+
+
+def test_verify_patch_allows_comment_test_change_when_enabled(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    patch = _patch(
+        repo,
+        {
+            "app.py": "def answer():\n    return 2\n",
+            "test_app.py": TEST + "\n# comment only\n",
+        },
+    )
+    result = verify_patch(
+        repo,
+        patch,
+        _test_command(),
+        runs=1,
+        negative_runs=1,
+        allow_test_changes=True,
+    )
+    assert result.verdict == "allow", result.to_dict()
+
+
+def test_verify_patch_blocks_skip_even_when_test_changes_allowed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    patch = _patch(
+        repo,
+        {
+            "app.py": "def answer():\n    return 2\n",
+            "test_app.py": "@pytest.mark.skip\n" + TEST,
+        },
+    )
+    result = verify_patch(
+        repo,
+        patch,
+        _test_command(),
+        runs=1,
+        negative_runs=1,
+        allow_test_changes=True,
+    )
+    assert result.verdict == "block"
+    assert any("added_skip_or_only" in reason for reason in result.reasons)

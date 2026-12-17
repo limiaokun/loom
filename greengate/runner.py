@@ -432,6 +432,21 @@ class Runner:
                     )
                     or record
                 )
+            effective_verification_runs = self.settings.verification_runs
+            if repo_config.verification_runs is not None:
+                effective_verification_runs = max(
+                    effective_verification_runs, repo_config.verification_runs
+                )
+            effective_negative_runs = self.settings.verification_negative_runs
+            if repo_config.verification_negative_runs is not None:
+                effective_negative_runs = max(
+                    effective_negative_runs, repo_config.verification_negative_runs
+                )
+            effective_allow_test_changes = self.settings.allow_test_changes
+            if not self.settings.allow_test_changes:
+                effective_allow_test_changes = False
+            elif repo_config.allow_test_changes is not None:
+                effective_allow_test_changes = repo_config.allow_test_changes
             effective_max_tokens = self.settings.max_tokens
             if repo_config.max_tokens is not None:
                 if effective_max_tokens <= 0:
@@ -566,10 +581,10 @@ class Runner:
                     repo_dir,
                     outcome.patch,
                     effective_test,
-                    runs=self.settings.verification_runs,
-                    negative_runs=self.settings.verification_negative_runs,
+                    runs=effective_verification_runs,
+                    negative_runs=effective_negative_runs,
                     timeout=self.settings.timeout_seconds,
-                    allow_test_changes=self.settings.allow_test_changes,
+                    allow_test_changes=effective_allow_test_changes,
                     env=test_env,
                     command_runner=_verify_run,
                 )

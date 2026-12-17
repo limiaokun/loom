@@ -301,6 +301,23 @@ def _verify_patch(args: argparse.Namespace) -> int:
     return 0 if result.allowed else 2
 
 
+def _sign_predicate(args: argparse.Namespace) -> int:
+    from greengate.signing import SigningError, sign_statement_file
+
+    try:
+        result = sign_statement_file(
+            Path(args.statement),
+            Path(args.bundle),
+            cosign=args.cosign,
+            key=args.key,
+        )
+    except SigningError as exc:
+        print(f"greengate: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -344,6 +361,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_patch.add_argument("--json", dest="json_output", action="store_true")
     verify_patch.set_defaults(func=_verify_patch)
+
+    sign_predicate = sub.add_parser(
+        "sign-predicate",
+        help="sign an in-toto statement with cosign (trusted job only)",
+    )
+    sign_predicate.add_argument("--statement", required=True)
+    sign_predicate.add_argument("--bundle", required=True)
+    sign_predicate.add_argument("--cosign", default="cosign")
+    sign_predicate.add_argument("--key", default=None, help="offline key path; omit for keyless")
+    sign_predicate.set_defaults(func=_sign_predicate)
 
     return parser
 

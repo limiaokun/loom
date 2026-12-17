@@ -19,6 +19,9 @@ class RepoConfig:
     max_tokens: int | None = None
     forbidden_paths: tuple[str, ...] = ()
     review_paths: tuple[str, ...] = ()
+    verification_runs: int | None = None
+    verification_negative_runs: int | None = None
+    allow_test_changes: bool | None = None
     skip: bool = False
     skip_reason: str = ""
     error: str | None = None
@@ -64,12 +67,31 @@ def parse_repo_config(text: str) -> RepoConfig:
         paths = data.get("paths") or {}
         if not isinstance(paths, dict):
             raise ValueError("paths must be a mapping")
+        verification = data.get("verification") or {}
+        if not isinstance(verification, dict):
+            raise ValueError("verification must be a mapping")
+        verification_runs = verification.get("runs")
+        verification_negative_runs = verification.get("negative_runs")
+        allow_test_changes = verification.get("allow_test_changes")
+        for name, value in (
+            ("verification.runs", verification_runs),
+            ("verification.negative_runs", verification_negative_runs),
+        ):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 1
+            ):
+                raise ValueError(f"{name} must be a positive integer")
+        if allow_test_changes is not None and not isinstance(allow_test_changes, bool):
+            raise ValueError("verification.allow_test_changes must be a boolean")
         return RepoConfig(
             test_command=test_command.strip() if isinstance(test_command, str) else None,
             sandbox_policy=sandbox,
             max_tokens=max_tokens,
             forbidden_paths=_string_list(paths.get("forbidden"), "paths.forbidden"),
             review_paths=_string_list(paths.get("review"), "paths.review"),
+            verification_runs=verification_runs,
+            verification_negative_runs=verification_negative_runs,
+            allow_test_changes=allow_test_changes,
             skip=skip,
             skip_reason=str(data.get("skip_reason") or ""),
             metadata={"source": CONFIG_FILE},

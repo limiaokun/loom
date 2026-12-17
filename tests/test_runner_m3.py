@@ -494,3 +494,87 @@ def test_runner_blocks_and_reports_verification_failure(tmp_path: Path) -> None:
     assert updated.evidence["metadata"]["verification"]["verdict"] == "block"
     assert fake.pr_calls == []
     assert fake.check_calls[0]["conclusion"] == "failure"
+
+
+def test_repo_config_can_tighten_verification_runs(tmp_path: Path) -> None:
+    remote = _remote_with_files(
+        tmp_path,
+        {".greengate.yml": ("verification:\n  runs: 2\n  negative_runs: 1\n")},
+    )
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(
+        store,
+        fake,
+        _agent_creating("hello.txt"),
+        test_command="test -f hello.txt",
+        verification_enabled=True,
+        verification_runs=1,
+        verification_negative_runs=1,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened"
+    verification = updated.evidence["metadata"]["verification"]
+    assert verification["runs"] == 2
+    assert len(verification["baseline"]) == 2
+    assert len(verification["patched"]) == 2
+
+
+def test_repo_config_cannot_enable_test_changes_when_global_denies(tmp_path: Path) -> None:
+    remote = _remote_with_files(
+        tmp_path,
+        {
+            "test_hello.py": "def test_ok():\n    assert True\n",
+            ".greengate.yml": "verification:\n  allow_test_changes: true\n",
+        },
+    )
+
+    def _agent(config, *, repo_dir, prompt):
+        (repo_dir / "hello.txt").write_text("hello\n", encoding="utf-8")
+        test_file = repo_dir / "test_hello.py"
+        test_file.write_text(
+            test_file.read_text(encoding="utf-8") + "# agent comment\n",
+            encoding="utf-8",
+        )
+        patch = (
+            "diff --git a/hello.txt b/hello.txt\n"
+            "new file mode 100644\n--- /dev/null\n+++ b/hello.txt\n"
+            "@@ -0,0 +1 @@\n+hello\n"
+            "diff --git a/test_hello.py b/test_hello.py\n"
+            "--- a/test_hello.py\n+++ b/test_hello.py\n"
+            "@@ -1,2 +1,3 @@\n def test_ok():\n     assert True\n"
+            "+# agent comment\n"
+        )
+        return AgentOutcome(
+            backend="codex",
+            model="test-model",
+            command_display=["codex"],
+            exit_code=0,
+            timed_out=False,
+            output="done",
+            patch=patch,
+            changed_files=["hello.txt", "test_hello.py"],
+            duration_ms=50,
+        )
+
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(
+        store,
+        fake,
+        _agent,
+        test_command="test -f hello.txt",
+        verification_enabled=True,
+        verification_runs=1,
+        verification_negative_runs=1,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "verification_blocked"
+    assert "test_files_changed" in {
+        finding["rule"]
+        for finding in updated.evidence["metadata"]["verification"]["test_integrity"]["findings"]
+    }

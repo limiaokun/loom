@@ -27,7 +27,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
 - **对抗性反事实验证**：baseline 3/3 fail、patch 3/3 pass、negative control、test integrity；只有 `allow` 才允许发布
 - **required Check**：`GreenGate / verification` 幂等 upsert；allow→success、approval→action_required、block→failure、inconclusive→action_required
-- 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算和路径策略
+- 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算、验证 runs 和路径策略
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
 - 成本统计：`GREENGATE_COST_PER_1K_TOKENS` 估算美元成本，`GREENGATE_MAX_COST_USD` 控预算
@@ -107,6 +107,19 @@ clean git 仓库；验证器会在结束后恢复工作区。
 （`https://greengate.dev/attestation/verification/v1`），不自定义信封。签名应由 trusted verify job
 用 cosign/其他 signer 完成，而不是在 agent 运行的 runner 上签。
 
+### Test integrity
+
+默认策略最严格：任何测试文件改动都 `block`。设置 `GREENGATE_ALLOW_TEST_CHANGES=1` 后仍会阻断：
+
+- 删除测试文件或测试函数
+- 新增 `skip` / `skipif` / `xfail` / `.only` / `@Disabled`
+- 断言净减少（删除的断言多于新增）
+- 新增恒真断言（`assert True`、`expect(true)` 等）
+- snapshot 变更但没有源码变更
+
+格式化、测试重命名、等价断言改写这类高误报情况只记录 `report`，不阻断。它防不住语义级弱化
+（例如把断言改得更宽松），所以还需要隐藏测试/人工抽检。
+
 ### 设为 required Check
 
 在 GitHub branch protection 或 Rulesets 中，把 status check 设为：
@@ -123,6 +136,16 @@ GreenGate / verification
 - `inconclusive` → `action_required`（绝不 success/neutral/skipped）
 
 Check 由 GreenGate App 写入；不要用仓库的 `GITHUB_TOKEN`，否则无法稳定设为 required。
+
+### 签名
+
+`--predicate-out` 只生成 predicate，不签名。签名必须在 trusted job 完成：
+
+```bash
+greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json
+```
+
+不要在 agent/repair job 里给 `id-token: write`。边界和 cosign 验证命令见 `docs/SIGNING.md`。
 
 配置：
 
