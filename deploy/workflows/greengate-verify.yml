@@ -1,0 +1,89 @@
+# Template reusable workflow. Copy to .github/workflows/ in the GreenGate
+# repository or publish it as a reusable workflow. Do not run untrusted tests
+# in the sign job.
+# WARNING: the sign job trusts the verdict artifact produced by the verify job.
+# If customer tests can tamper with it, the signature is a bounded verdict, not
+# an independent audit. See docs/SIGNING.md and docs/ACTIONS.md.
+name: GreenGate Verify
+
+on:
+  workflow_call:
+    inputs:
+      test_command:
+        required: true
+        type: string
+      patch_path:
+        required: true
+        type: string
+        description: Patch file already present in the caller workspace
+      runs:
+        required: false
+        type: string
+        default: "3"
+      negative_runs:
+        required: false
+        type: string
+        default: "1"
+      greengate_ref:
+        required: false
+        type: string
+        default: main
+        description: Pinned GreenGate ref (use a full SHA in production)
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # No id-token here: this job runs repository tests.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - name: Install GreenGate
+        run: pipx install "git+https://github.com/your-org/greengate@${{ inputs.greengate_ref }}"
+      - name: Counterfactual verify
+        run: |
+          greengate verify-patch \
+            --repo . \
+            --patch "${{ inputs.patch_path }}" \
+            --test-command "${{ inputs.test_command }}" \
+            --runs "${{ inputs.runs }}" \
+            --negative-runs "${{ inputs.negative_runs }}" \
+            --predicate-out verdict.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greengate-verdict
+          path: verdict.json
+          if-no-files-found: error
+
+  sign:
+    # Only this job gets OIDC. It must not execute repository code or tests.
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: greengate-verdict
+      - uses: sigstore/cosign-installer@v3
+      - name: Install GreenGate
+        run: pipx install "git+https://github.com/your-org/greengate@${{ inputs.greengate_ref }}"
+      - name: Sign predicate
+        run: |
+          greengate sign-predicate \
+            --statement verdict.json \
+            --bundle verdict.sigstore.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greengate-signed-verdict
+          path: verdict.sigstore.json
+          if-no-files-found: error

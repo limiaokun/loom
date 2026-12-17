@@ -472,6 +472,8 @@ def test_runner_requires_counterfactual_verification(tmp_path: Path) -> None:
     assert verification["negative"][0]["status"] == "failed"
     assert fake.check_calls[0]["name"] == "GreenGate / verification"
     assert fake.check_calls[0]["conclusion"] == "success"
+    assert len(verification["predicate_digest"]) == 64
+    assert verification["predicate"]["predicateType"].endswith("/verification/v1")
 
 
 def test_runner_blocks_and_reports_verification_failure(tmp_path: Path) -> None:

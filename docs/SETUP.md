@@ -132,7 +132,7 @@ inconclusive 会抛 `PatchBlocked`，携带 baseline/patched/negative 反例。�
 
 `greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json` 调用
 cosign `sign-blob`。只在 trusted sign job 使用；agent job 不得有 `id-token: write`。详见
-`docs/SIGNING.md`。
+`docs/SIGNING.md`。分发模板见 `docs/ACTIONS.md`。
 
 ### required Check
 

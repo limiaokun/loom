@@ -18,6 +18,7 @@ from greengate.evidence import build_evidence, redact
 from greengate.github import GitHubClient, client_for_repository
 from greengate.models import EvidenceBundle, FailureAssessment, FailureClass, WorkflowFailure
 from greengate.policy import evaluate_paths
+from greengate.predicate import build_statement, statement_digest
 from greengate.repo_config import RepoConfig, load_repo_config
 from greengate.sandbox import (
     SandboxDecision,
@@ -493,6 +494,17 @@ class Runner:
                             runs=effective_verification_runs,
                             negative_runs=effective_negative_runs,
                         )
+                        preflight_statement = build_statement(
+                            repo_dir,
+                            preflight,
+                            repository=record.repository,
+                            base_sha=base_sha,
+                        )
+                        preflight_payload = preflight.to_dict()
+                        preflight_payload["predicate"] = preflight_statement
+                        preflight_payload["predicate_digest"] = statement_digest(
+                            preflight_statement
+                        )
                         evidence = self._evidence(
                             record,
                             assessment,
@@ -501,7 +513,7 @@ class Runner:
                             test_output=baseline_run.output,
                             sandbox_mode=sandbox.mode,
                             test_command=effective_test,
-                            verification=preflight.to_dict(),
+                            verification=preflight_payload,
                         )
                         if record.sha:
                             try:
@@ -652,7 +664,15 @@ class Runner:
                     command_runner=_verify_run,
                     baseline_runs=prechecked_baseline,
                 )
+                statement = build_statement(
+                    repo_dir,
+                    verification_result,
+                    repository=record.repository,
+                    base_sha=base_sha,
+                )
                 verification = verification_result.to_dict()
+                verification["predicate"] = statement
+                verification["predicate_digest"] = statement_digest(statement)
                 test_status = "passed" if verification_result.allowed else "failed"
                 test_output = (
                     verification_result.patched[-1].output
@@ -683,6 +703,7 @@ class Runner:
                         else "verification_inconclusive"
                     )
                     if record.sha:
+                        predicate_short = verification.get("predicate_digest", "")[:24]
                         try:
                             self._upsert_check(
                                 client,
@@ -694,7 +715,10 @@ class Runner:
                                     else "action_required"
                                 ),
                                 title="Counterfactual verification did not pass",
-                                summary="; ".join(verification_result.reasons)[:1000],
+                                summary=(
+                                    "; ".join(verification_result.reasons)[:800]
+                                    + f"\npredicate: {predicate_short}"
+                                ),
                             )
                             self._event(record.id, "verification_check", status)
                         except Exception as exc:  # noqa: BLE001
@@ -991,7 +1015,8 @@ class Runner:
                 title=check_title,
                 summary=(
                     f"Failure class: {assessment.failure_class.value}. "
-                    f"Verification: {verification_verdict}. Tests: {evidence.test_status}."
+                    f"Verification: {verification_verdict}. Tests: {evidence.test_status}. "
+                    f"Predicate: {verification_meta.get('predicate_digest', '')[:24]}."
                 ),
             )
             self._event(

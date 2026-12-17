@@ -163,7 +163,8 @@ required Check 时的 pivot 入口。
 greengate sign-predicate --statement verdict.json --bundle verdict.sigstore.json
 ```
 
-不要在 agent/repair job 里给 `id-token: write`。边界和 cosign 验证命令见 `docs/SIGNING.md`。
+不要在 agent/repair job 里给 `id-token: write`。边界和 cosign 验证命令见 `docs/SIGNING.md`；
+reusable workflow 模板见 `docs/ACTIONS.md`。
 
 配置：
 
