@@ -51,6 +51,7 @@ class Settings:
     dry_run: bool = False
     agent_clear_proxy: bool = True
     git_transport: str = "auto"
+    public_url: str = ""
     sandbox_policy: str = "required"
     sandbox_image: str = "greengate-sandbox:latest"
     sandbox_network: str = "none"
@@ -88,6 +89,7 @@ class Settings:
             agent_clear_proxy=os.getenv("GREENGATE_AGENT_CLEAR_PROXY", "1").lower()
             not in {"0", "false", "no", "off"},
             git_transport=os.getenv("GREENGATE_GIT_TRANSPORT", "auto"),
+            public_url=os.getenv("GREENGATE_PUBLIC_URL", ""),
             sandbox_policy=os.getenv("GREENGATE_SANDBOX_POLICY", "required"),
             sandbox_image=os.getenv("GREENGATE_SANDBOX_IMAGE", "greengate-sandbox:latest"),
             sandbox_network=os.getenv("GREENGATE_SANDBOX_NETWORK", "none"),
@@ -161,6 +163,7 @@ def create_app(
             dry_run=settings.dry_run,
             clear_proxy=settings.agent_clear_proxy,
             git_transport=settings.git_transport,
+            public_url=settings.public_url,
             sandbox_policy=settings.sandbox_policy,
             sandbox_image=settings.sandbox_image,
             sandbox_network=settings.sandbox_network,
@@ -320,6 +323,7 @@ def create_app(
                 "agent_backend": settings.agent_backend,
                 "agent_model": settings.agent_model or "(default)",
                 "git_transport": settings.git_transport,
+                "public_url": settings.public_url or None,
                 "sandbox_policy": settings.sandbox_policy,
                 "sandbox_image": settings.sandbox_image,
                 "test_command": settings.test_command or None,

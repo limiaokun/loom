@@ -44,6 +44,7 @@ class RunSettings:
     dry_run: bool = False
     clear_proxy: bool = True
     git_transport: str = "auto"
+    public_url: str = ""
     env_allowlist: tuple[str, ...] = ()
     timeout_seconds: int = 1800
     sandbox_policy: str = "required"
@@ -215,6 +216,11 @@ class Runner:
 
     def _event(self, run_id: str, kind: str, message: str, **detail: Any) -> None:
         self.store.add_event(run_id, kind, message, detail=detail or None)
+
+    def _details_url(self, record: RunRecord) -> str | None:
+        if not self.settings.public_url.strip():
+            return None
+        return f"{self.settings.public_url.rstrip('/')}/#run/{record.id}"
 
     @staticmethod
     def _upsert_check(client: GitHubClient, **kwargs: Any) -> Any:
@@ -744,6 +750,7 @@ class Runner:
                                     else "action_required"
                                 ),
                                 title="Counterfactual verification did not pass",
+                                details_url=self._details_url(record),
                                 summary=(
                                     "; ".join(verification_result.reasons)[:800]
                                     + f"\npredicate: {predicate_short}"
@@ -846,6 +853,7 @@ class Runner:
                             name="GreenGate / verification",
                             conclusion="action_required",
                             title="Patch waiting for approval",
+                            details_url=self._details_url(record),
                             summary=(
                                 "High-risk paths: "
                                 + ", ".join(policy.matched_paths)
@@ -1111,6 +1119,7 @@ class Runner:
                 name="GreenGate / verification",
                 conclusion=check_conclusion,
                 title=check_title,
+                details_url=self._details_url(record),
                 summary=(
                     f"Failure class: {assessment.failure_class.value}. "
                     f"Verification: {verification_verdict}. Tests: {evidence.test_status}. "

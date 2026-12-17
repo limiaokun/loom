@@ -26,7 +26,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - 沙箱策略：`required` 默认 fail-closed；无 Docker 时拒绝执行并记录原因
 - 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
 - **对抗性反事实验证**：baseline 3/3 fail、patch 3/3 pass、negative control、test integrity；只有 `allow` 才允许发布
-- **required Check**：`GreenGate / verification` 幂等 upsert；allow→success、approval→action_required、block→failure、inconclusive→action_required
+- **required Check**：`GreenGate / verification` 幂等 upsert；allow→success、approval→action_required、block→failure、inconclusive→action_required；`GREENGATE_PUBLIC_URL` 会让 Check 链到 Run 详情
 - 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算、验证 runs 和路径策略
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`

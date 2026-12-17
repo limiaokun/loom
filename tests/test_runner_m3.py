@@ -461,6 +461,7 @@ def test_runner_requires_counterfactual_verification(tmp_path: Path) -> None:
         verification_enabled=True,
         verification_runs=1,
         verification_negative_runs=1,
+        public_url="https://gg.example",
     )
     updated = runner.process(record.id)
     assert updated is not None
@@ -472,6 +473,7 @@ def test_runner_requires_counterfactual_verification(tmp_path: Path) -> None:
     assert verification["negative"][0]["status"] == "failed"
     assert fake.check_calls[0]["name"] == "GreenGate / verification"
     assert fake.check_calls[0]["conclusion"] == "success"
+    assert fake.check_calls[0]["details_url"] == f"https://gg.example/#run/{record.id}"
     assert len(verification["predicate_digest"]) == 64
     assert verification["predicate"]["predicateType"].endswith("/verification/v1")
 
