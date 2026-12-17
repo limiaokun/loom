@@ -326,6 +326,22 @@ class GitHubClient:
         ).json()
 
 
+def check_client_for_repository(
+    repository: str,
+    *,
+    env: dict[str, str] | None = None,
+    http_factory: Callable[[], httpx.Client] | None = None,
+) -> GitHubClient:
+    source = os.environ if env is None else env
+    token = (source.get("GREENGATE_CHECK_GITHUB_TOKEN") or "").strip()
+    if not token:
+        return client_for_repository(repository, env=env, http_factory=http_factory)
+    api = (source.get("GREENGATE_GITHUB_API_URL") or source.get("GITHUB_API_URL") or API).strip()
+    web = (source.get("GREENGATE_GITHUB_WEB_URL") or "").strip() or None
+    http = http_factory() if http_factory else None
+    return GitHubClient(token, repository=repository, http=http, api=api, web=web)
+
+
 def client_for_repository(
     repository: str,
     *,

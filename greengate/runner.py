@@ -199,14 +199,19 @@ class Runner:
         settings: RunSettings,
         *,
         github_factory: Callable[[str], GitHubClient] = client_for_repository,
+        check_client_factory: Callable[[str], GitHubClient] | None = None,
         agent_runner: Callable[..., AgentOutcome] = run_agent,
         docker_check: Callable[[], bool] | None = None,
     ) -> None:
         self.store = store
         self.settings = settings
         self.github_factory = github_factory
+        self.check_client_factory = check_client_factory or github_factory
         self.agent_runner = agent_runner
         self._docker_check = docker_check
+
+    def _check_client(self, repository: str) -> GitHubClient:
+        return self.check_client_factory(repository)
 
     def _resolve_sandbox(self, policy: str | None = None) -> SandboxDecision:
         effective = policy or self.settings.sandbox_policy
@@ -258,6 +263,7 @@ class Runner:
 
     def _process(self, record: RunRecord) -> RunRecord:
         client = self.github_factory(record.repository)
+        check_client = self._check_client(record.repository)
         jobs = client.get_workflow_jobs(record.workflow_run_id)
         failed_jobs = [
             job
@@ -558,7 +564,7 @@ class Runner:
                     if record.sha:
                         try:
                             self._upsert_check(
-                                client,
+                                check_client,
                                 head_sha=record.sha,
                                 name="GreenGate / verification",
                                 conclusion="action_required",
@@ -749,7 +755,7 @@ class Runner:
                         predicate_short = verification.get("predicate_digest", "")[:24]
                         try:
                             self._upsert_check(
-                                client,
+                                check_client,
                                 head_sha=record.sha,
                                 name="GreenGate / verification",
                                 conclusion=(
@@ -856,7 +862,7 @@ class Runner:
                 if record.sha:
                     try:
                         self._upsert_check(
-                            client,
+                            check_client,
                             head_sha=record.sha,
                             name="GreenGate / verification",
                             conclusion="action_required",
@@ -1019,6 +1025,7 @@ class Runner:
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
             head_branch = f"greengate/ci-{record.workflow_run_id}"
+            check_client = self._check_client(record.repository)
             default_branch = str(client.get_repo().get("default_branch") or "main")
             base = record.branch or default_branch
             verification_meta = (evidence.metadata or {}).get("verification") or {}
@@ -1122,7 +1129,7 @@ class Runner:
                 check_conclusion = "neutral"
                 check_title = "Patch ready for human review"
             self._upsert_check(
-                client,
+                check_client,
                 head_sha=head_sha or record.sha or "",
                 name="GreenGate / verification",
                 conclusion=check_conclusion,

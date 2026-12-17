@@ -173,6 +173,17 @@ GREENGATE_TEST_COMMAND=uv run pytest -q
 默认关闭；只处理同仓库 PR，fork PR 直接跳过（避免把不可信 fork 代码自动执行）。测试命令和验证参数
 优先从 base 分支 `.greengate.yml` 读取，全局 `GREENGATE_TEST_COMMAND` 作为 fallback。
 
+### Check 发布身份分离
+
+生产环境建议写 patch 的 App 和写 Check 的 App 分开：
+
+```env
+GREENGATE_GITHUB_TOKEN=<patch writer token>
+GREENGATE_CHECK_GITHUB_TOKEN=<check publisher token>
+```
+
+这样 `GreenGate / verification` 不是补丁作者自证；没有单独 token 时仍复用主凭证。
+
 ### required Check
 
 在 branch protection / Rulesets 中把 `GreenGate / verification` 设为 required status check。

@@ -18,7 +18,7 @@ from greengate import __version__
 from greengate.classify import classify_failure
 from greengate.eval import build_eval
 from greengate.evidence import build_evidence
-from greengate.github import client_for_repository
+from greengate.github import check_client_for_repository, client_for_repository
 from greengate.models import EvidenceBundle
 from greengate.pr_gate import verify_pr_and_check
 from greengate.predicate import build_statement, statement_digest
@@ -200,6 +200,7 @@ def create_app(
             cost_per_1k_tokens=settings.cost_per_1k_tokens,
             max_cost_usd=settings.max_cost_usd,
         ),
+        check_client_factory=check_client_for_repository,
     )
 
     app = FastAPI(

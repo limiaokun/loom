@@ -649,3 +649,32 @@ def test_flaky_baseline_requests_rerun_without_agent(tmp_path: Path) -> None:
     assert fake.reruns == 1
     assert called == []
     assert updated.evidence["metadata"]["verification"]["flaky"] is True
+
+
+def test_check_publisher_can_use_separate_identity(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    main = FakeGitHub(clone_url_path=remote)
+    checker = FakeGitHub(clone_url_path=remote)
+    runner = Runner(
+        store,
+        RunSettings(
+            agent_backend="codex",
+            test_command="test -f hello.txt",
+            sandbox_policy="local",
+            verification_enabled=True,
+            verification_runs=1,
+            verification_negative_runs=1,
+        ),
+        github_factory=lambda repository: main,
+        check_client_factory=lambda repository: checker,
+        agent_runner=_agent_creating("hello.txt"),
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened"
+    assert main.pr_calls
+    assert main.check_calls == []
+    assert checker.check_calls
+    assert checker.check_calls[0]["conclusion"] == "success"
