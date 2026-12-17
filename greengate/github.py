@@ -143,6 +143,19 @@ class GitHubClient:
     def get_repo(self) -> dict[str, Any]:
         return self._request("GET", f"/repos/{self.repository}").json()
 
+    def download_archive(self, ref: str) -> tuple[bytes, str]:
+        """Return (tarball bytes, commit sha) without using github.com git."""
+        commit = self._request("GET", f"/repos/{self.repository}/commits/{ref}").json()
+        sha = str(commit.get("sha") or "")
+        response = self._http.get(
+            f"{self.api}/repos/{self.repository}/tarball/{ref}",
+            headers=self._headers(),
+            follow_redirects=True,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(f"github tarball -> {response.status_code}: {response.text[:200]}")
+        return response.content, sha
+
     def get_workflow_jobs(self, workflow_run_id: int) -> list[dict[str, Any]]:
         jobs: list[dict[str, Any]] = []
         page = 1

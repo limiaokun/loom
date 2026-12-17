@@ -149,7 +149,19 @@ cosign `sign-blob`。只在 trusted sign job 使用；agent job 不得有 `id-to
 GreenGate App 必须拥有 `checks: write`。Check 语义：allow→success，approval→action_required，
 block→failure，inconclusive→action_required；同名 Check 会幂等更新，不会堆叠。
 
-## 4. 沙箱
+## 4. Git 传输
+
+默认 `auto`：先走 git clone/push；失败时自动 fallback 到 GitHub tarball + Git Data API。
+
+```env
+GREENGATE_GIT_TRANSPORT=auto   # auto | git | api
+```
+
+`api` 模式完全不使用 `github.com:443` 的 git 协议，只需要 `api.github.com`。适合企业网络只放行
+API、不放行 git 的环境。真实 PR #23 已用该模式跑通（baseline 3/3 fail、patched 3/3 pass、
+negative 1/1 fail、required Check success）。
+
+## 5. 沙箱
 
 默认 `GREENGATE_SANDBOX_POLICY=required`：Docker 不可用时直接返回 `sandbox_unavailable`，不会静默在宿主机执行。
 

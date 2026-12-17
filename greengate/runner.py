@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from greengate.agent import AgentConfig, AgentOutcome, run_agent
+from greengate.api_transport import checkout_archive, local_base_sha, publish_directory
 from greengate.classify import classify_failure
 from greengate.evidence import build_evidence, redact
 from greengate.github import GitHubClient, client_for_repository
@@ -42,6 +43,7 @@ class RunSettings:
     test_command: str = ""
     dry_run: bool = False
     clear_proxy: bool = True
+    git_transport: str = "auto"
     env_allowlist: tuple[str, ...] = ()
     timeout_seconds: int = 1800
     sandbox_policy: str = "required"
@@ -346,10 +348,30 @@ class Runner:
             branch = record.branch
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
-            repo_dir = _clone_repo(client.clone_url, workdir, branch, env_git)
-            base_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
-
             default_branch = str(client.get_repo().get("default_branch") or "main")
+            transport = "git"
+            if self.settings.git_transport == "api":
+                repo_dir = workdir / "repo"
+                base_sha = checkout_archive(client, branch or default_branch, repo_dir)
+                transport = "api"
+            else:
+                try:
+                    repo_dir = _clone_repo(client.clone_url, workdir, branch, env_git)
+                    base_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
+                except RuntimeError:
+                    if self.settings.git_transport == "git":
+                        raise
+                    shutil.rmtree(workdir / "repo", ignore_errors=True)
+                    repo_dir = workdir / "repo"
+                    base_sha = checkout_archive(client, branch or default_branch, repo_dir)
+                    transport = "api"
+            reset_sha = local_base_sha(repo_dir) if transport == "api" else base_sha
+            self._event(
+                record.id,
+                "git_transport",
+                f"using {transport} transport",
+                base_sha=base_sha,
+            )
             checked_out_branch = record.branch or default_branch
             if checked_out_branch == default_branch:
                 repo_config = load_repo_config(repo_dir)
@@ -545,7 +567,7 @@ class Runner:
                             )
                             or record
                         )
-                _git(["reset", "--hard", base_sha], repo_dir, env=env_git)
+                _git(["reset", "--hard", reset_sha], repo_dir, env=env_git)
                 _git(["clean", "-fd"], repo_dir, env=env_git)
 
             prompt = self._prompt(record, logs, assessment)
@@ -650,7 +672,7 @@ class Runner:
 
             verification: dict[str, Any] | None = None
             if self.settings.verification_enabled:
-                _git(["reset", "--hard", base_sha], repo_dir, env=env_git)
+                _git(["reset", "--hard", reset_sha], repo_dir, env=env_git)
                 _git(["clean", "-fd"], repo_dir, env=env_git)
                 verification_result = verify_patch(
                     repo_dir,
@@ -857,6 +879,7 @@ class Runner:
                 evidence=evidence,
                 patch_text=outcome.patch,
                 client=client,
+                transport=self.settings.git_transport,
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -960,34 +983,81 @@ class Runner:
         evidence: Any,
         patch_text: str,
         client: GitHubClient,
+        transport: str = "auto",
     ) -> RunRecord:
         workdir = Path(tempfile.mkdtemp(prefix="greengate-publish-"))
         try:
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
-            repo_dir = _clone_repo(client.clone_url, workdir, record.branch, env_git)
+            head_branch = f"greengate/ci-{record.workflow_run_id}"
+            default_branch = str(client.get_repo().get("default_branch") or "main")
+            base = record.branch or default_branch
+            repo_dir = workdir / "repo"
             patch_file = workdir / "changes.patch"
             patch_file.write_text(patch_text, encoding="utf-8")
-            _git(["apply", "--whitespace=nowarn", str(patch_file)], repo_dir, env=env_git)
-            head_branch = f"greengate/ci-{record.workflow_run_id}"
-            _git(["checkout", "-B", head_branch], repo_dir, env=env_git)
-            _git(["add", "-A"], repo_dir, env=env_git)
-            _git(
-                [
-                    "-c",
-                    "user.name=GreenGate",
-                    "-c",
-                    "user.email=greengate@users.noreply.github.com",
-                    "commit",
-                    "-am",
-                    f"GreenGate: repair CI failure {record.workflow_run_id}",
-                ],
-                repo_dir,
-                env=env_git,
-            )
-            head_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
-            _git(["push", "--force-with-lease", "origin", head_branch], repo_dir, env=env_git)
-            base = record.branch or str(client.get_repo().get("default_branch") or "main")
+            used_transport = "git"
+
+            if transport == "api":
+                checkout_archive(client, base, repo_dir)
+                _git(["apply", "--whitespace=nowarn", str(patch_file)], repo_dir, env=env_git)
+                head_sha = publish_directory(
+                    client,
+                    repo_dir,
+                    head_branch=head_branch,
+                    message=f"GreenGate: repair CI failure {record.workflow_run_id}",
+                )
+                used_transport = "api"
+            else:
+                try:
+                    repo_dir = _clone_repo(client.clone_url, workdir, record.branch, env_git)
+                    _git(
+                        ["apply", "--whitespace=nowarn", str(patch_file)],
+                        repo_dir,
+                        env=env_git,
+                    )
+                    _git(["checkout", "-B", head_branch], repo_dir, env=env_git)
+                    _git(["add", "-A"], repo_dir, env=env_git)
+                    _git(
+                        [
+                            "-c",
+                            "user.name=GreenGate",
+                            "-c",
+                            "user.email=greengate@users.noreply.github.com",
+                            "commit",
+                            "-am",
+                            f"GreenGate: repair CI failure {record.workflow_run_id}",
+                        ],
+                        repo_dir,
+                        env=env_git,
+                    )
+                    head_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
+                    _git(
+                        ["push", "--force-with-lease", "origin", head_branch],
+                        repo_dir,
+                        env=env_git,
+                    )
+                except RuntimeError as exc:
+                    if transport == "git":
+                        raise
+                    self._event(
+                        record.id,
+                        "git_publish_fallback",
+                        f"git publish failed, using API transport: {type(exc).__name__}",
+                    )
+                    shutil.rmtree(repo_dir, ignore_errors=True)
+                    checkout_archive(client, base, repo_dir)
+                    _git(
+                        ["apply", "--whitespace=nowarn", str(patch_file)],
+                        repo_dir,
+                        env=env_git,
+                    )
+                    head_sha = publish_directory(
+                        client,
+                        repo_dir,
+                        head_branch=head_branch,
+                        message=f"GreenGate: repair CI failure {record.workflow_run_id}",
+                    )
+                    used_transport = "api"
             pr = None
             lookup = getattr(client, "find_open_pull_request", None)
             if callable(lookup):
@@ -1038,7 +1108,11 @@ class Runner:
             final_evidence = replace(
                 evidence,
                 draft_pr_url=pr_url or None,
-                metadata={**(evidence.metadata or {}), "head_sha": head_sha},
+                metadata={
+                    **(evidence.metadata or {}),
+                    "head_sha": head_sha,
+                    "git_transport": used_transport,
+                },
             )
             self._event(
                 record.id,
