@@ -128,6 +128,7 @@ def _runner(store, fake, agent, **overrides):
         agent_backend="codex",
         test_command=overrides.pop("test_command", "true"),
         sandbox_policy=overrides.pop("sandbox_policy", "local"),
+        verification_enabled=overrides.pop("verification_enabled", False),
         **overrides,
     )
     return Runner(
@@ -445,3 +446,27 @@ def test_claim_run_is_atomic(tmp_path: Path) -> None:
     assert store.claim_run(record.id) is True
     assert store.claim_run(record.id) is False
     assert store.get_run(record.id).status == "processing"
+
+
+def test_runner_requires_counterfactual_verification(tmp_path: Path) -> None:
+    remote = _remote(tmp_path)
+    store = RunStore(tmp_path / "runs.sqlite3")
+    record = _record(store)
+    fake = FakeGitHub(clone_url_path=remote)
+    runner = _runner(
+        store,
+        fake,
+        _agent_creating("hello.txt"),
+        test_command="test -f hello.txt",
+        verification_enabled=True,
+        verification_runs=1,
+        verification_negative_runs=1,
+    )
+    updated = runner.process(record.id)
+    assert updated is not None
+    assert updated.status == "pr_opened", updated.evidence
+    verification = updated.evidence["metadata"]["verification"]
+    assert verification["verdict"] == "allow"
+    assert verification["baseline"][0]["status"] == "failed"
+    assert verification["patched"][0]["status"] == "passed"
+    assert verification["negative"][0]["status"] == "failed"

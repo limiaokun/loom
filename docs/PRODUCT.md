@@ -73,6 +73,8 @@ workflow_run failed
 3. **M3**：flake rerun、审批、Check Run、成本账本。
 4. **M4**：安装包、doctor、真实仓库试点。
 
-方向辩论与取舍见 `docs/DIRECTION.md`。
+方向辩论与取舍见 `docs/DIRECTION.md`；三方五轮辩论见 `docs/DEBATE_5R.md`。
+
+当前已开始落地“对抗性反事实验证器”：`greengate/verifier.py` + `greengate verify-patch`。
 
 三方五轮辩论（Claude/Codex/DSH）见 `docs/DEBATE_5R.md`。

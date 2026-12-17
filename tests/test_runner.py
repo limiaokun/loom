@@ -115,6 +115,7 @@ def test_runner_opens_draft_pr_and_check(tmp_path: Path) -> None:
             test_command=test_cmd,
             dry_run=False,
             sandbox_policy="local",
+            verification_enabled=False,
         ),
         github_factory=lambda repository: fake,
         agent_runner=_agent,

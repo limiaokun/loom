@@ -247,6 +247,43 @@ def _verify(args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 2
 
 
+def _verify_patch(args: argparse.Namespace) -> int:
+    from greengate.verifier import verify_patch
+
+    patch_path = Path(args.patch)
+    repo_dir = Path(args.repo)
+    try:
+        patch_text = patch_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        print(f"greengate: could not read patch: {exc}", file=sys.stderr)
+        return 1
+    if not repo_dir.is_dir():
+        print(f"greengate: repo not found: {repo_dir}", file=sys.stderr)
+        return 1
+    result = verify_patch(
+        repo_dir,
+        patch_text,
+        args.test_command,
+        runs=args.runs,
+        negative_runs=args.negative_runs,
+        allow_test_changes=args.allow_test_changes,
+    )
+    if args.json_output:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(f"verdict: {result.verdict}")
+        print(f"patch_sha256: {result.patch_sha256}")
+        print(
+            f"runs: {len(result.baseline)} baseline, {len(result.patched)} patched, "
+            f"{len(result.negative)} negative"
+        )
+        for reason in result.reasons:
+            print(f"reason: {reason}")
+        if result.test_files_changed:
+            print("test_files_changed: " + ", ".join(result.test_files_changed))
+    return 0 if result.allowed else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="greengate")
     parser.add_argument("--version", action="version", version=__version__)
@@ -274,6 +311,19 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--patch", default=None, help="path to patch text to verify")
     verify.add_argument("--json", dest="json_output", action="store_true")
     verify.set_defaults(func=_verify)
+
+    verify_patch = sub.add_parser(
+        "verify-patch",
+        help="adversarial counterfactual verification of a patch against a clean repo",
+    )
+    verify_patch.add_argument("--repo", required=True, help="clean git repo at base commit")
+    verify_patch.add_argument("--patch", required=True, help="path to patch file")
+    verify_patch.add_argument("--test-command", required=True)
+    verify_patch.add_argument("--runs", type=int, default=3)
+    verify_patch.add_argument("--negative-runs", type=int, default=1)
+    verify_patch.add_argument("--allow-test-changes", action="store_true")
+    verify_patch.add_argument("--json", dest="json_output", action="store_true")
+    verify_patch.set_defaults(func=_verify_patch)
 
     return parser
 

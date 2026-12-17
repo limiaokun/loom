@@ -54,6 +54,10 @@ class Settings:
     sandbox_network: str = "none"
     rerun_flaky: bool = True
     max_tokens: int = 0
+    verification_enabled: bool = True
+    verification_runs: int = 3
+    verification_negative_runs: int = 1
+    allow_test_changes: bool = False
     cost_per_1k_tokens: float = 0.0
     max_cost_usd: float = 0.0
     approval_token: str = ""
@@ -87,6 +91,12 @@ class Settings:
             rerun_flaky=os.getenv("GREENGATE_RERUN_FLAKY", "1").lower()
             not in {"0", "false", "no", "off"},
             max_tokens=int(os.getenv("GREENGATE_MAX_TOKENS", "0") or "0"),
+            verification_enabled=os.getenv("GREENGATE_VERIFICATION_ENABLED", "1").lower()
+            not in {"0", "false", "no", "off"},
+            verification_runs=int(os.getenv("GREENGATE_VERIFY_RUNS", "3") or "3"),
+            verification_negative_runs=int(os.getenv("GREENGATE_VERIFY_NEGATIVE_RUNS", "1") or "1"),
+            allow_test_changes=os.getenv("GREENGATE_ALLOW_TEST_CHANGES", "").lower()
+            in {"1", "true", "yes", "on"},
             cost_per_1k_tokens=float(os.getenv("GREENGATE_COST_PER_1K_TOKENS", "0") or "0"),
             max_cost_usd=float(os.getenv("GREENGATE_MAX_COST_USD", "0") or "0"),
             approval_token=os.getenv("GREENGATE_APPROVAL_TOKEN", ""),
@@ -152,6 +162,10 @@ def create_app(
             sandbox_network=settings.sandbox_network,
             rerun_flaky=settings.rerun_flaky,
             max_tokens=settings.max_tokens,
+            verification_enabled=settings.verification_enabled,
+            verification_runs=settings.verification_runs,
+            verification_negative_runs=settings.verification_negative_runs,
+            allow_test_changes=settings.allow_test_changes,
             cost_per_1k_tokens=settings.cost_per_1k_tokens,
             max_cost_usd=settings.max_cost_usd,
         ),
@@ -307,6 +321,10 @@ def create_app(
                 "auto_process": settings.auto_process,
                 "dry_run": settings.dry_run,
                 "max_tokens": settings.max_tokens,
+                "verification_enabled": settings.verification_enabled,
+                "verification_runs": settings.verification_runs,
+                "verification_negative_runs": settings.verification_negative_runs,
+                "allow_test_changes": settings.allow_test_changes,
                 "cost_per_1k_tokens": settings.cost_per_1k_tokens,
                 "max_cost_usd": settings.max_cost_usd,
                 "approval_token_required": bool(settings.approval_token),

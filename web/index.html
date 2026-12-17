@@ -318,6 +318,8 @@
         needs_attention: { label: '需要关注', tone: 'red' },
         resolved: { label: '已解决', tone: 'green' },
         budget_exceeded: { label: '超出预算', tone: 'red' },
+        verification_blocked: { label: '验证拒绝', tone: 'red' },
+        verification_inconclusive: { label: '验证不确定', tone: 'amber' },
         config_invalid: { label: '配置无效', tone: 'red' },
         skipped_by_config: { label: '按配置跳过', tone: 'amber' },
         needs_configuration: { label: '待配置', tone: 'amber' },
@@ -387,8 +389,8 @@
       function dotClass(run) {
         if (['pr_opened', 'verified', 'approved', 'resolved'].includes(run.status)) return 'green';
         if (['approval_required', 'approved'].includes(run.status)) return 'violet';
-        if (['tests_failed', 'failed', 'policy_denied', 'rejected', 'sandbox_unavailable', 'publish_failed', 'rerun_failed', 'budget_exceeded', 'config_invalid'].includes(run.status)) return 'red';
-        if (['rerun_requested', 'rerun_recommended', 'needs_configuration', 'needs_attention', 'skipped_by_config'].includes(run.status)) return 'amber';
+        if (['tests_failed', 'failed', 'policy_denied', 'rejected', 'sandbox_unavailable', 'publish_failed', 'rerun_failed', 'budget_exceeded', 'config_invalid', 'verification_blocked'].includes(run.status)) return 'red';
+        if (['rerun_requested', 'rerun_recommended', 'needs_configuration', 'needs_attention', 'skipped_by_config', 'verification_inconclusive'].includes(run.status)) return 'amber';
         if (['received', 'classified'].includes(run.status)) return 'blue';
         return '';
       }
@@ -531,7 +533,7 @@
 
       function renderRuns() {
         const runs = state.runs;
-        const statuses = ['all', 'received', 'classified', 'resolved', 'approval_required', 'pr_opened', 'rerun_requested', 'budget_exceeded', 'failed', 'tests_failed', 'policy_denied'];
+        const statuses = ['all', 'received', 'classified', 'resolved', 'approval_required', 'pr_opened', 'rerun_requested', 'verification_blocked', 'budget_exceeded', 'failed', 'tests_failed', 'policy_denied'];
         const classes = ['all', 'test', 'build', 'lint', 'dependency', 'infra', 'auth', 'flaky', 'unknown'];
         const rows = runs.map((r) => `
           <div class="run-row" onclick="openRun('${esc(r.id)}')">
@@ -672,6 +674,7 @@
           ['仓库白名单', !((s.settings || {}).allowed_repositories || []).length, ((s.settings || {}).allowed_repositories || []).length ? ((s.settings || {}).allowed_repositories || []).join(', ') : '不限制'],
           ['Docker 沙箱', s.docker_available, s.docker_available ? '可用' : (cfg.sandbox_policy === 'required' ? '不可用（required 策略会 fail-closed）' : '不可用（当前策略为 ' + esc(cfg.sandbox_policy || '—') + '）')],
           ['测试命令', !!cfg.test_command, cfg.test_command || '未配置'],
+          ['反事实验证', !!cfg.verification_enabled, cfg.verification_enabled ? `${cfg.verification_runs} baseline / ${cfg.verification_runs} patched / ${cfg.verification_negative_runs} negative` : '关闭'],
           ['Token 预算', !cfg.max_tokens || cfg.max_tokens > 0, cfg.max_tokens ? cfg.max_tokens.toLocaleString() + ' / run' : '不限制'],
           ['成本预算', !cfg.max_cost_usd || cfg.max_cost_usd > 0, cfg.max_cost_usd ? '$' + Number(cfg.max_cost_usd).toFixed(4) + ' / run' : '不限制'],
           ['审批令牌', !cfg.approval_token_required, cfg.approval_token_required ? '已启用（审批需要 X-GreenGate-Approval-Token）' : '未启用'],
@@ -710,6 +713,7 @@
         if (!r || !r.id) return `<div class="page"><div class="empty">加载中…</div></div>`;
         if (!r.repository) return `<div class="page"><div class="empty">加载中…</div></div>`;
         const ev = r.evidence || {};
+        const verification = (ev.metadata || {}).verification || {};
         const actions = [];
         if (isActive(r.status) && !['approval_required'].includes(r.status)) {
           actions.push(`<button class="btn primary" onclick="processRun()">执行修复</button>`);
@@ -773,6 +777,7 @@
                     <div class="kv"><div class="k">Tokens</div><div class="v">${esc((ev.metadata || {}).tokens_used ?? '—')}</div></div>
                     <div class="kv"><div class="k">耗时</div><div class="v">${ev.duration_ms ? (ev.duration_ms / 1000).toFixed(1) + 's' : '—'}</div></div>
                     <div class="kv"><div class="k">成本</div><div class="v">${ev.cost_usd ? '$' + Number(ev.cost_usd).toFixed(4) : '—'}</div></div>
+                    <div class="kv"><div class="k">反事实验证</div><div class="v">${esc(verification.verdict || '—')}${verification.baseline ? ` · ${verification.baseline.length}/${verification.patched ? verification.patched.length : 0}/${verification.negative ? verification.negative.length : 0}` : ''}</div></div>
                     <div class="kv"><div class="k">Draft PR</div><div class="v">${ev.draft_pr_url ? `<a href="${esc(ev.draft_pr_url)}" target="_blank" rel="noreferrer" style="color:var(--blue)">${esc(ev.draft_pr_url)}</a>` : '—'}</div></div>
                   </div>
                   <details style="padding:0 14px 12px">

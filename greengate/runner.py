@@ -26,6 +26,7 @@ from greengate.sandbox import (
     stricter_policy,
 )
 from greengate.store import RunRecord, RunStore
+from greengate.verifier import CommandRun, verify_patch
 
 _FAILED_JOB_CONCLUSIONS = {"failure", "timed_out"}
 _TERMINAL_STATUSES = frozenset({"pr_opened", "approval_required", "approved", "resolved"})
@@ -48,6 +49,10 @@ class RunSettings:
     rerun_flaky: bool = True
     max_run_attempt: int = 2
     max_tokens: int = 0
+    verification_enabled: bool = True
+    verification_runs: int = 3
+    verification_negative_runs: int = 1
+    allow_test_changes: bool = False
     cost_per_1k_tokens: float = 0.0
     max_cost_usd: float = 0.0
 
@@ -334,6 +339,7 @@ class Runner:
             env_git = dict(os.environ)
             env_git["GIT_TERMINAL_PROMPT"] = "0"
             repo_dir = _clone_repo(client.clone_url, workdir, branch, env_git)
+            base_sha = _git(["rev-parse", "HEAD"], repo_dir, env=env_git)
 
             default_branch = str(client.get_repo().get("default_branch") or "main")
             checked_out_branch = record.branch or default_branch
@@ -533,37 +539,107 @@ class Runner:
                 )
 
             test_env = _sanitized_test_env(dict(os.environ), self.settings.env_allowlist)
-            test_status, test_output, _ = _run_test(
-                effective_test,
-                repo_dir,
-                test_env,
-                sandbox=sandbox,
-                image=self.settings.sandbox_image,
-                network=self.settings.sandbox_network,
-            )
-            evidence = self._evidence(
-                record,
-                assessment,
-                logs=logs,
-                outcome=outcome,
-                test_status=test_status,
-                test_output=test_output,
-                sandbox_mode=sandbox.mode,
-                test_command=effective_test,
-            )
-            self._event(
-                record.id,
-                "tests_finished",
-                f"tests {test_status}",
-                test_status=test_status,
-            )
-            if test_status != "passed":
-                return (
-                    self.store.update_assessment(
-                        record.id, assessment, evidence=evidence.to_dict(), status="tests_failed"
+            verification: dict[str, Any] | None = None
+            if self.settings.verification_enabled:
+                _git(["reset", "--hard", base_sha], repo_dir, env=env_git)
+                _git(["clean", "-fd"], repo_dir, env=env_git)
+
+                def _verify_run(command: str, cwd: Path) -> CommandRun:
+                    status, output, code = _run_test(
+                        command,
+                        cwd,
+                        test_env,
+                        sandbox=sandbox,
+                        image=self.settings.sandbox_image,
+                        network=self.settings.sandbox_network,
                     )
-                    or record
+                    return CommandRun(status=status, exit_code=code, output=output, duration_ms=0)
+
+                verification_result = verify_patch(
+                    repo_dir,
+                    outcome.patch,
+                    effective_test,
+                    runs=self.settings.verification_runs,
+                    negative_runs=self.settings.verification_negative_runs,
+                    timeout=self.settings.timeout_seconds,
+                    allow_test_changes=self.settings.allow_test_changes,
+                    env=test_env,
+                    command_runner=_verify_run,
                 )
+                verification = verification_result.to_dict()
+                test_status = "passed" if verification_result.allowed else "failed"
+                test_output = (
+                    verification_result.patched[-1].output
+                    if verification_result.patched
+                    else "; ".join(verification_result.reasons)
+                )
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    outcome=outcome,
+                    test_status=test_status,
+                    test_output=test_output,
+                    sandbox_mode=sandbox.mode,
+                    test_command=effective_test,
+                    verification=verification,
+                )
+                self._event(
+                    record.id,
+                    "verification_finished",
+                    f"verification {verification_result.verdict}",
+                    reasons=verification_result.reasons,
+                )
+                if not verification_result.allowed:
+                    status = (
+                        "verification_blocked"
+                        if verification_result.verdict == "block"
+                        else "verification_inconclusive"
+                    )
+                    return (
+                        self.store.update_assessment(
+                            record.id,
+                            assessment,
+                            evidence=evidence.to_dict(),
+                            status=status,
+                        )
+                        or record
+                    )
+            else:
+                test_status, test_output, _ = _run_test(
+                    effective_test,
+                    repo_dir,
+                    test_env,
+                    sandbox=sandbox,
+                    image=self.settings.sandbox_image,
+                    network=self.settings.sandbox_network,
+                )
+                evidence = self._evidence(
+                    record,
+                    assessment,
+                    logs=logs,
+                    outcome=outcome,
+                    test_status=test_status,
+                    test_output=test_output,
+                    sandbox_mode=sandbox.mode,
+                    test_command=effective_test,
+                )
+                self._event(
+                    record.id,
+                    "tests_finished",
+                    f"tests {test_status}",
+                    test_status=test_status,
+                )
+                if test_status != "passed":
+                    return (
+                        self.store.update_assessment(
+                            record.id,
+                            assessment,
+                            evidence=evidence.to_dict(),
+                            status="tests_failed",
+                        )
+                        or record
+                    )
 
             policy = evaluate_paths(
                 outcome.changed_files,
@@ -864,6 +940,7 @@ class Runner:
         sandbox_mode: str = "local",
         test_command: str | None = None,
         cost_usd: float | None = None,
+        verification: dict[str, Any] | None = None,
         error: str | None = None,
     ):
         effective = assessment or FailureAssessment(
@@ -882,6 +959,8 @@ class Runner:
         if outcome is not None:
             tokens_used = int(outcome.metadata.get("tokens_used") or 0)
             evidence_metadata["tokens_used"] = tokens_used
+        if verification is not None:
+            evidence_metadata["verification"] = verification
         if error:
             evidence_metadata["error"] = error
         calculated_cost = (

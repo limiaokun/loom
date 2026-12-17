@@ -25,7 +25,7 @@ Coding Agent；基础设施、权限、flake 先报告或重跑。修完后不�
 - Flake / 超时失败自动调用 `rerun-failed-jobs`，不消耗 Agent
 - 沙箱策略：`required` 默认 fail-closed；无 Docker 时拒绝执行并记录原因
 - 本机 Codex / Claude Code / DeepSeek Harness 执行（可选 Docker 包装），收集 patch
-- 测试命令门禁
+- **对抗性反事实验证**：baseline 3/3 fail、patch 3/3 pass、negative control、test integrity；只有 `allow` 才允许发布
 - 仓库级 `.greengate.yml`：每个仓库可声明测试命令、沙箱、token 预算和路径策略
 - 路径策略：禁止 `.git` / `.github/workflows` / `.env` / secrets；高风险路径进入人工审批
 - Token 预算：解析 Agent 用量，超过 `GREENGATE_MAX_TOKENS` 停在 `budget_exceeded`
@@ -77,6 +77,37 @@ uv run python scripts/send_test_webhook.py
 ```bash
 uv run pytest
 uv run ruff check .
+```
+
+## 反事实验证
+
+Agent 出 patch 后，GreenGate 不会只跑一次测试。它会重置到 base，执行完整反事实验证：
+
+```bash
+uv run greengate verify-patch \
+  --repo /path/to/clean-repo \
+  --patch /path/to/fix.patch \
+  --test-command "uv run pytest -q"
+```
+
+检查项：
+
+1. baseline：测试命令在 base 上连续失败（默认 3 次）
+2. patch：补丁能干净应用
+3. patched：打补丁后测试命令连续通过（默认 3 次）
+4. negative control：撤销补丁后测试命令重新失败
+5. test integrity：补丁不能修改测试文件（默认禁止）
+
+`allow` 返回 `0`，`block` / `inconclusive` 返回 `2`，文件或参数错误返回 `1`。`--repo` 必须是
+clean git 仓库；验证器会在结束后恢复工作区。
+
+配置：
+
+```env
+GREENGATE_VERIFICATION_ENABLED=1
+GREENGATE_VERIFY_RUNS=3
+GREENGATE_VERIFY_NEGATIVE_RUNS=1
+# GREENGATE_ALLOW_TEST_CHANGES=0
 ```
 
 ## 离线校验证据包

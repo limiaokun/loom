@@ -87,6 +87,28 @@ paths:
 配置会从 base 分支读取；YAML 解析失败会返回 `config_invalid`，不会执行 Agent。完整示例见
 `docs/greengate.example.yml`。
 
+### 反事实验证
+
+默认开启。Agent 出 patch 后，GreenGate 会重置到 base，执行：
+
+- baseline：测试命令连续失败 `GREENGATE_VERIFY_RUNS` 次
+- patched：打补丁后连续通过 `GREENGATE_VERIFY_RUNS` 次
+- negative control：撤销补丁后重新失败 `GREENGATE_VERIFY_NEGATIVE_RUNS` 次
+- test integrity：默认禁止 patch 修改测试文件
+
+```env
+GREENGATE_VERIFICATION_ENABLED=1
+GREENGATE_VERIFY_RUNS=3
+GREENGATE_VERIFY_NEGATIVE_RUNS=1
+# GREENGATE_ALLOW_TEST_CHANGES=0
+```
+
+CLI：
+
+```bash
+uv run greengate verify-patch --repo . --patch fix.patch --test-command "uv run pytest -q"
+```
+
 ## 4. 沙箱
 
 默认 `GREENGATE_SANDBOX_POLICY=required`：Docker 不可用时直接返回 `sandbox_unavailable`，不会静默在宿主机执行。
