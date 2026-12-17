@@ -85,6 +85,25 @@ DSH 注册注意：Multica DSH runtime bundle `@multica-ai/dsh-runtime@0.2.1-pri
 
 POLA-3 issue 状态：`in_review`。Multica 工作流本身已验证可用。
 
+## POLA-4：生产化收尾（已完成）
+
+- Codex 在 `local_directory` worktree 中实现 `docs/GOVERNANCE.md`、`scripts/check_workflows_pinned.py` 和测试。
+- DSH 首轮真实审查发现 4 个阻断：GOVERNANCE 的 neutral 语义与代码矛盾、pin 脚本误报 `outputs.uses`/`with.uses`、空/非字符串 `uses` 漏报、契约边界/证据缺失。
+- Claude leader 冻结 v2：只改文档语义、收敛扫描位置、空值 fail-closed、允许 workflow pin、回滚非必要 verifier 改动。
+- 修复 commit `16ef6a0`：
+  - GOVERNANCE 明确 `neutral` 不构成 pass，required check 必须包含 `test`
+  - pin 只扫 `jobs.<id>.uses` / `steps[].uses`，空值/非法值非零并带行号
+  - docker digest 允许、tag 拒绝；YAML merge key 支持
+  - CI 执行 pin check；新增 8 个测试
+- DSH 真实 0.2.2 headless 复验：`VERDICT: ALLOW`，165 tests、20 pin tests、ruff/pin 全绿。
+- **POLA-4 状态：done**。
+
+### 沙箱限制
+
+Linux Multica daemon 在工具调用结束时会被清理，跨调用长任务会报
+`daemon restarted while task was in flight`。生产环境需在持久机器运行
+`multica daemon autostart enable`；本轮最终验收用真实 DSH headless 完成。
+
 ## 触发方式
 
 ```bash
