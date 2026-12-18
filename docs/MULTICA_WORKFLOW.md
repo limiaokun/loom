@@ -141,6 +141,18 @@ Error POSTing to endpoint: unauthorized
 - 需要人工确认 DSH 结果时，直接使用 `dsh --profile review` 或 `greengate verify-*`，不要
   依赖已取消 task 的 MCP 会话。
 
+补丁实测（2026-12-18，DSH 0.2.2-rc.5 + bundle 0.2.1-private.1）：
+
+- 假 MCP server 固定返回 HTTP 401，`mcp_servers` 指向它。
+- 未打补丁（`failOnStartupError: true`）：DSH 输出
+  `{"type":"result","status":"failed","error":{"code":"DSH_RUNTIME_ERROR",
+  "message":"mcp-client(fake401): initial connection or tool synchronization failed:
+  Version negotiation failed: the server requires authorization (HTTP 401)"}}`，exit 1。
+- 打补丁（`failOnStartupError: false`）：DSH 继续运行，模型返回 `OK`，
+  `status=completed`，exit 0；假 MCP 被请求 2 次但不阻断任务。
+- 复验命令：`dsh --profile multica --probe` 返回
+  `{"v":1,"type":"probe","runtime":"dsh","plugin_version":"0.2.1-private.1","protocol_version":1}`。
+
 ### 沙箱限制
 
 Linux Multica daemon 在工具调用结束时会被清理，跨调用长任务会报
