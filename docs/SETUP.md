@@ -221,6 +221,36 @@ docker build -f deploy/sandbox.Dockerfile -t greengate-sandbox:latest .
 
 镜像里需要包含你使用的 Agent CLI 和项目测试依赖。Agent 的凭证需要以镜像内配置或 `-e` allowlist 的方式提供；不要挂载宿主机 `$HOME`。
 
+### 镜像 smoke test
+
+`deploy/sandbox.Dockerfile` 由 CI 的 `sandbox` job 每次真实构建并验证。该 job 与 `test` job
+并行、互不依赖：镜像构建失败不会掩盖测试结果，测试失败也不会跳过镜像检查。
+
+本地跑同一套检查：
+
+```bash
+uv run python scripts/sandbox_smoke.py                       # 构建 + smoke
+uv run python scripts/sandbox_smoke.py --skip-build          # 只 smoke 已有本地镜像
+```
+
+脚本先用 `deploy/sandbox.Dockerfile` 构建镜像，再用与生产一致的加固参数
+（`--network none`、`--cap-drop ALL`、`--read-only`、tmpfs `/tmp`、仓库绑定挂载到 `/workspace`）
+在容器内验证四项：
+
+- Python 3 可用（`python3 --version`）
+- git 可用（`git --version`）
+- 以非 root 用户运行（`id -u` 不为 0）
+- `/workspace` 可写
+
+同时确认 Codex CLI 能打印版本。CI 里不注入任何 GitHub 凭证。
+
+沙箱用户是 uid/gid 1000。如果运行 GreenGate 的宿主机用户不是 1000，绑定挂载的仓库对容器内用户
+可能不可写；这种情况下用 `docker run --user "$(id -u):$(id -g)"` 覆盖镜像默认用户。
+
+`--read-only` 下容器内 `$HOME` 不可写，`codex` 会打印
+`could not create PATH aliases: Read-only file system` 警告，不影响启动；需要持久 Codex 配置时
+用 `CODEX_HOME` 指向可写目录或挂载配置卷。
+
 本地开发/验收可以显式降级：
 
 ```env
