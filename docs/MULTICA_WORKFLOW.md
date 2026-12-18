@@ -127,7 +127,16 @@ Error POSTing to endpoint: unauthorized
 - 生产机不要让 daemon 跨调用被清理；用 `multica daemon autostart enable` 保持在线，避免
   task 被服务端判 offline/cancelled 后 daemon 才启动 DSH。
 - 给 DSH runtime bundle 打补丁：把 `mcpConfig` 的 `failOnStartupError` 改为
-  `false`，让可选 MCP 失败时降级而不是杀死整次运行。
+  `false`，让可选 MCP 失败时降级而不是杀死整次运行。补丁见
+  `deploy/patches/dsh-runtime-fail-on-startup.patch`；应用方式：
+
+  ```bash
+  git clone https://github.com/multica-ai/dsh-multica-runtime /tmp/dsh-multica-runtime
+  cd /tmp/dsh-multica-runtime
+  git apply /path/to/greengate/deploy/patches/dsh-runtime-fail-on-startup.patch
+  pnpm install && pnpm build
+  dsh plugin --profile multica add /tmp/dsh-multica-runtime
+  ```
 - 不要把「同一 issue 上重复 @ 同一 agent」当作重试；Multica 会把旧 task 合并/取消。
 - 需要人工确认 DSH 结果时，直接使用 `dsh --profile review` 或 `greengate verify-*`，不要
   依赖已取消 task 的 MCP 会话。

@@ -1,0 +1,13 @@
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -141,7 +141,9 @@
+     toolCallTimeoutMs: server.tool_call_timeout_ms ?? 60_000,
+     closeTimeoutMs: 5_000,
+     expandTemplates: false,
+-    failOnStartupError: true,
++    // Optional MCP servers (e.g. multica_apps) may be unavailable when the
++    // task token is no longer active; degrade instead of killing the run.
++    failOnStartupError: false,
+   }
+   if (server.transport === 'stdio') {
+     return {
