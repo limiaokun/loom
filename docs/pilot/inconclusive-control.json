@@ -1,0 +1,91 @@
+{
+  "pull_request": {
+    "number": 22,
+    "repository": "limiaokun/test--",
+    "base_sha": "0ae0a5e85684abe884e3043b560af0f55be48dcb",
+    "head_sha": "56ce4d49c456d412adc66666579b0bc385d43904",
+    "base_ref": "greengate-demo/failing",
+    "head_ref": "greengate/ci-49958835818",
+    "html_url": "https://github.com/limiaokun/test--/pull/22"
+  },
+  "verification": {
+    "verdict": "inconclusive",
+    "allowed": false,
+    "reasons": [
+      "baseline run 1/3 was passed; failure is not deterministic"
+    ],
+    "baseline": [
+      {
+        "status": "passed",
+        "exit_code": 0,
+        "output": "pytest 8.4.2\n",
+        "duration_ms": 738
+      }
+    ],
+    "patched": [],
+    "negative": [],
+    "test_files_changed": [],
+    "test_integrity": {
+      "blocked": false,
+      "findings": [],
+      "test_files_changed": [],
+      "assertions_added": 0,
+      "assertions_removed": 0,
+      "snapshots_changed": false,
+      "diff_digest": "40fd1161d8799433f230c781049ee4c6b513ce46b82a92830b35616b80b025a5"
+    },
+    "patch_sha256": "40fd1161d8799433f230c781049ee4c6b513ce46b82a92830b35616b80b025a5",
+    "test_command": "python -m pytest --version",
+    "runs": 3,
+    "negative_runs": 1,
+    "duration_ms": 778
+  },
+  "predicate": {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [
+      {
+        "name": "limiaokun/test--",
+        "digest": {
+          "gitCommit": "0ae0a5e85684abe884e3043b560af0f55be48dcb"
+        }
+      },
+      {
+        "name": "patch",
+        "digest": {
+          "sha256": "40fd1161d8799433f230c781049ee4c6b513ce46b82a92830b35616b80b025a5"
+        }
+      }
+    ],
+    "predicateType": "https://greengate.dev/attestation/verification/v1",
+    "predicate": {
+      "verifier": {
+        "name": "greengate",
+        "version": "0.1.0"
+      },
+      "digest_rule": {
+        "algorithm": "sha256",
+        "input": "in-toto statement",
+        "canonicalization": "json-sort-keys-compact-utf8"
+      },
+      "verdict": "inconclusive",
+      "reasons": [
+        "baseline run 1/3 was passed; failure is not deterministic"
+      ],
+      "base_sha": "0ae0a5e85684abe884e3043b560af0f55be48dcb",
+      "patch_sha256": "40fd1161d8799433f230c781049ee4c6b513ce46b82a92830b35616b80b025a5",
+      "test_command": "python -m pytest --version",
+      "runs": {
+        "baseline": [
+          "passed"
+        ],
+        "patched": [],
+        "negative": []
+      },
+      "test_integrity": {
+        "test_files_changed": []
+      },
+      "duration_ms": 778
+    }
+  },
+  "predicate_digest": "92074643c023fcd7d60cc4ff3acf8efbdcc191419808739d213b8db3404d86dd"
+}

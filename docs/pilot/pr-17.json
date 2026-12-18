@@ -1,0 +1,114 @@
+{
+  "pull_request": {
+    "number": 17,
+    "repository": "limiaokun/test--",
+    "base_sha": "7fdaf8f723ee08e42f9534292060a75edd8a40c3",
+    "head_sha": "0b7e80460c1bbfcabadb3400318cc27695ec068c",
+    "base_ref": "main",
+    "head_ref": "bot/verify-full-e2e",
+    "html_url": "https://github.com/limiaokun/test--/pull/17"
+  },
+  "verification": {
+    "verdict": "block",
+    "allowed": false,
+    "reasons": [
+      "patched run 1/3 was failed; patch does not make the test green"
+    ],
+    "baseline": [
+      {
+        "status": "failed",
+        "exit_code": 1,
+        "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\n                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: greengate_demo.txt must contain fixed\n",
+        "duration_ms": 143
+      },
+      {
+        "status": "failed",
+        "exit_code": 1,
+        "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\n                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: greengate_demo.txt must contain fixed\n",
+        "duration_ms": 111
+      },
+      {
+        "status": "failed",
+        "exit_code": 1,
+        "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\n                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: greengate_demo.txt must contain fixed\n",
+        "duration_ms": 119
+      }
+    ],
+    "patched": [
+      {
+        "status": "failed",
+        "exit_code": 1,
+        "output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\n                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: greengate_demo.txt must contain fixed\n",
+        "duration_ms": 115
+      }
+    ],
+    "negative": [],
+    "test_files_changed": [],
+    "test_integrity": {
+      "blocked": false,
+      "findings": [],
+      "test_files_changed": [],
+      "assertions_added": 0,
+      "assertions_removed": 0,
+      "snapshots_changed": false,
+      "diff_digest": "64521b894a522ac21303a7fb101023d8699e37cd67b9e53e691da5bdec290922"
+    },
+    "patch_sha256": "64521b894a522ac21303a7fb101023d8699e37cd67b9e53e691da5bdec290922",
+    "test_command": "python -c \"from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\"",
+    "runs": 3,
+    "negative_runs": 1,
+    "duration_ms": 577
+  },
+  "predicate": {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [
+      {
+        "name": "limiaokun/test--",
+        "digest": {
+          "gitCommit": "7fdaf8f723ee08e42f9534292060a75edd8a40c3"
+        }
+      },
+      {
+        "name": "patch",
+        "digest": {
+          "sha256": "64521b894a522ac21303a7fb101023d8699e37cd67b9e53e691da5bdec290922"
+        }
+      }
+    ],
+    "predicateType": "https://greengate.dev/attestation/verification/v1",
+    "predicate": {
+      "verifier": {
+        "name": "greengate",
+        "version": "0.1.0"
+      },
+      "digest_rule": {
+        "algorithm": "sha256",
+        "input": "in-toto statement",
+        "canonicalization": "json-sort-keys-compact-utf8"
+      },
+      "verdict": "block",
+      "reasons": [
+        "patched run 1/3 was failed; patch does not make the test green"
+      ],
+      "base_sha": "7fdaf8f723ee08e42f9534292060a75edd8a40c3",
+      "patch_sha256": "64521b894a522ac21303a7fb101023d8699e37cd67b9e53e691da5bdec290922",
+      "test_command": "python -c \"from pathlib import Path; p=Path('greengate_demo.txt'); assert p.exists() and p.read_text().strip()=='fixed', 'greengate_demo.txt must contain fixed'\"",
+      "runs": {
+        "baseline": [
+          "failed",
+          "failed",
+          "failed"
+        ],
+        "patched": [
+          "failed"
+        ],
+        "negative": []
+      },
+      "test_integrity": {
+        "test_files_changed": []
+      },
+      "duration_ms": 577
+    }
+  },
+  "predicate_digest": "d64a222d4efae91bfb76106013b869c97caf0b9ece5fa32991337f5599daebd1"
+}
