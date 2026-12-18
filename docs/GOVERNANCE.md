@@ -38,6 +38,32 @@ protection 或 Repository Ruleset，至少包含以下设置：
 - 在 Actions 设置中限制允许的 actions，并启用 **Require actions to be pinned to a
   full-length commit SHA**（若 GitHub 套餐支持）
 
+### 自动化配置
+
+`scripts/configure_governance.py` 可以创建或更新默认分支 ruleset，至少保证：
+
+- require pull request
+- required status check `test`
+- require branches up to date
+- block force push / deletion
+- 默认不设 bypass actors
+
+先 dry-run 检查：
+
+```bash
+python scripts/configure_governance.py --repo owner/name --dry-run
+```
+
+确认后使用仓库 admin token 应用：
+
+```bash
+GREENGATE_ADMIN_GITHUB_TOKEN=... \
+  python scripts/configure_governance.py --repo owner/name
+```
+
+团队仓库可加 `--required-approvals 1`。脚本默认只把 `test` 设为 required；
+`GreenGate / verification` 是否 required 由仓库按本文档边界人工决定。
+
 ### Workflow pin 检查
 
 仓库内远程 action 和 reusable workflow 必须 pin 到 40 位十六进制 commit SHA。使用：
