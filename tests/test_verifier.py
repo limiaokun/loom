@@ -37,20 +37,19 @@ def _repo(tmp_path: Path, *, app: str = APP) -> Path:
     _git(repo, "init")
     _git(repo, "config", "user.name", "test")
     _git(repo, "config", "user.email", "test@example.com")
-    (repo / "app.py").write_text(app, encoding="utf-8")
-    (repo / "test_app.py").write_text(TEST, encoding="utf-8")
+    (repo / "app.py").write_text(app, encoding="utf-8", newline="")
+    (repo / "test_app.py").write_text(TEST, encoding="utf-8", newline="")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-m", "base")
     return repo
 
 
 def _patch(repo: Path, changes: dict[str, str]) -> str:
-    originals = {name: (repo / name).read_text(encoding="utf-8") for name in changes}
     for name, content in changes.items():
-        (repo / name).write_text(content, encoding="utf-8")
+        (repo / name).write_text(content, encoding="utf-8", newline="")
     diff = _git(repo, "diff")
-    for name, content in originals.items():
-        (repo / name).write_text(content, encoding="utf-8")
+    for name in changes:
+        _git(repo, "checkout", "--", name)
     return diff
 
 
@@ -116,6 +115,30 @@ def test_verify_patch_blocks_invalid_patch(tmp_path: Path) -> None:
 
     assert result.verdict == "block"
     assert any("does not apply" in reason for reason in result.reasons)
+
+
+def test_verify_patch_applies_context_patch_on_lf_worktree(tmp_path: Path) -> None:
+    # The PR verifier extracts tarballs byte-for-byte, so files keep LF endings
+    # even on Windows. Writing the patch in text mode used to rewrite its line
+    # endings to CRLF, which made every context diff fail to apply.
+    repo = tmp_path / "repo-lf"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.name", "test")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "core.autocrlf", "false")
+    (repo / "app.py").write_bytes(APP.encode("utf-8"))
+    (repo / "test_app.py").write_bytes(TEST.encode("utf-8"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "base")
+
+    (repo / "app.py").write_bytes(b"def answer():\n    return 2\n")
+    patch = _git(repo, "diff")
+    (repo / "app.py").write_bytes(APP.encode("utf-8"))
+
+    result = verify_patch(repo, patch, _test_command(), runs=1, negative_runs=1)
+
+    assert result.verdict == "allow", result.to_dict()
 
 
 def test_is_test_file() -> None:

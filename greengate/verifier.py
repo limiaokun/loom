@@ -127,6 +127,10 @@ def _sanitized_env(env: dict[str, str] | None = None) -> dict[str, str]:
         if any(marker in upper for marker in _SECRET_MARKERS):
             continue
         cleaned[key] = value
+    # A patch that keeps a module's size and mtime second unchanged can make
+    # CPython load the baseline run's stale .pyc during the patched run. That
+    # turns a correct patch into a false "block"; never write bytecode here.
+    cleaned["PYTHONDONTWRITEBYTECODE"] = "1"
     return cleaned
 
 
@@ -292,7 +296,7 @@ def verify_patch(
     patch_file = Path(patch_name)
     applied_patch = False
     try:
-        patch_file.write_text(patch_text, encoding="utf-8")
+        patch_file.write_text(patch_text, encoding="utf-8", newline="")
         applied = _git(repo_dir, "apply", "--whitespace=nowarn", str(patch_file))
         if applied.returncode != 0:
             reasons.append(

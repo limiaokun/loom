@@ -1033,7 +1033,7 @@ class Runner:
             checkout_ref = verified_base or base
             repo_dir = workdir / "repo"
             patch_file = workdir / "changes.patch"
-            patch_file.write_text(patch_text, encoding="utf-8")
+            patch_file.write_text(patch_text, encoding="utf-8", newline="")
             used_transport = "git"
 
             if transport == "api":
