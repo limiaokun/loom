@@ -128,7 +128,17 @@ Error POSTing to endpoint: unauthorized
   task 被服务端判 offline/cancelled 后 daemon 才启动 DSH。
 - 给 DSH runtime bundle 打补丁：把 `mcpConfig` 的 `failOnStartupError` 改为
   `false`，让可选 MCP 失败时降级而不是杀死整次运行。补丁见
-  `deploy/patches/dsh-runtime-fail-on-startup.patch`；应用方式：
+  `deploy/patches/dsh-runtime-fail-on-startup.patch`。
+
+  推荐直接用安装器（自动下载、打补丁、构建、装 profile、移除 `dsh-headless`、跑 probe）：
+
+  ```bash
+  uv run python scripts/install_dsh_runtime.py \
+    --dsh /path/to/dsh \
+    --dsh-home /path/to/dsh-home
+  ```
+
+  手动方式作为 fallback：
 
   ```bash
   git clone https://github.com/multica-ai/dsh-multica-runtime /tmp/dsh-multica-runtime
