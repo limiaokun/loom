@@ -18,3 +18,18 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+
+  # Builds deploy/sandbox.Dockerfile and smoke-tests what agents actually run in.
+  # Deliberately parallel to `test` (no needs:): a broken image must not hide
+  # test results, and a test failure must not skip the image check.
+  sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: "3.11"
+      # No secrets are passed in: the smoke test only needs docker and the image.
+      - name: Build and smoke-test the sandbox image
+        run: uv run python scripts/sandbox_smoke.py --image greengate-sandbox:ci

@@ -125,6 +125,9 @@ def _agent_creating(path: str, content: str = "hello\n"):
 
 
 def _runner(store, fake, agent, **overrides):
+    # Tests must not depend on whether the host happens to run a docker daemon:
+    # the fail-closed cases below assert behaviour for "docker unavailable".
+    docker_check = overrides.pop("docker_check", lambda: False)
     settings = RunSettings(
         agent_backend="codex",
         test_command=overrides.pop("test_command", "true"),
@@ -137,6 +140,7 @@ def _runner(store, fake, agent, **overrides):
         settings,
         github_factory=lambda repository: fake,
         agent_runner=agent,
+        docker_check=docker_check,
     )
 
 
