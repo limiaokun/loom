@@ -98,6 +98,40 @@ POLA-3 issue 状态：`in_review`。Multica 工作流本身已验证可用。
 - DSH 真实 0.2.2 headless 复验：`VERDICT: ALLOW`，165 tests、20 pin tests、ruff/pin 全绿。
 - **POLA-4 状态：done**。
 
+### 已知故障：DSH `multica_apps` unauthorized
+
+现象（POLA-4，2026-12-18 07:30 UTC）：
+
+```text
+DSH_RUNTIME_ERROR: mcp-client(multica_apps): initial connection or tool synchronization failed:
+Error POSTing to endpoint: unauthorized
+```
+
+根因（按 Multica v0.16.1 源码与 daemon 日志核实）：
+
+1. Multica 服务端 `connectedapps.AuthorizeOverlay` 给每个 task 的 `multica_apps` MCP 条目签发
+   任务级 `mca_` 令牌（`token.go: VerifyTaskToken`）。
+2. `gateway.go` 的 `loadRun` 要求 task 状态是 `dispatched` 或 `running`，否则一律返回 401。
+3. 本次 task 在 07:30:37 被 daemon 领取；07:30:47.758 DSH 进程因 MCP 初始化失败退出；
+   07:30:47.771 服务端记录 `task reached terminal state server-side ... status=cancelled`。
+   即 DSH 启动时 task 已不是 active，`multica_apps` 必然 401。
+4. DSH runtime bundle（`@multica-ai/dsh-runtime` 的 `mcpConfig`）把
+   `failOnStartupError` 硬编码为 `true`；DSH 0.2.2 的 `mcp-client` 遇到任一 MCP 401 就抛出
+   `DSH_RUNTIME_ERROR`，整次运行失败。GreenGate MCP 本身正常（本地 `greengate mcp` 可
+   initialize / tools/list）。
+
+这不是 GreenGate 的 MCP 注册问题，也不是 DSH 模型凭证问题。
+
+规避/修复方向：
+
+- 生产机不要让 daemon 跨调用被清理；用 `multica daemon autostart enable` 保持在线，避免
+  task 被服务端判 offline/cancelled 后 daemon 才启动 DSH。
+- 给 DSH runtime bundle 打补丁：把 `mcpConfig` 的 `failOnStartupError` 改为
+  `false`，让可选 MCP 失败时降级而不是杀死整次运行。
+- 不要把「同一 issue 上重复 @ 同一 agent」当作重试；Multica 会把旧 task 合并/取消。
+- 需要人工确认 DSH 结果时，直接使用 `dsh --profile review` 或 `greengate verify-*`，不要
+  依赖已取消 task 的 MCP 会话。
+
 ### 沙箱限制
 
 Linux Multica daemon 在工具调用结束时会被清理，跨调用长任务会报
